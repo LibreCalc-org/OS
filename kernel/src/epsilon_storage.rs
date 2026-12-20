@@ -6,7 +6,7 @@
 
 use core::ops::Range;
 use librecalc_abi::Error;
-use n0120_hardware::NWA_RAM;
+use n0120_hardware::{EXTERNAL_FLASH_END, NWA_RAM};
 
 use crate::{memory, process::GLOBALS, storage};
 
@@ -23,12 +23,48 @@ pub const N0110_RAM: Range<usize> = 0x2000_0000..0x2004_0000;
 
 static DEVICE_NAME: &[u8] = b"LibreCalc\0";
 
+unsafe extern "C" {
+    static __apps_end: u8;
+}
+
+#[repr(C)]
+struct UserlandHeader {
+    magic: u32,
+    version: [u8; 8],
+    storage: *const u8,
+    storage_size: usize,
+    apps_start: *const u8,
+    apps_end: *const u8,
+    ram_start: *const u8,
+    ram_end: *const u8,
+    name_start: *const u8,
+    name_end: *const u8,
+    magic_end: u32,
+}
+
+unsafe impl Sync for UserlandHeader {}
+
+#[used]
+#[unsafe(link_section = ".eps_userland")]
+static FLASH_USERLAND_HEADER: UserlandHeader = UserlandHeader {
+    magic: USERLAND_MAGIC,
+    version: [0; 8],
+    storage: memory::NWA_FS.start as *const u8,
+    storage_size: SIZE,
+    apps_start: &raw const __apps_end,
+    apps_end: EXTERNAL_FLASH_END as *const u8,
+    ram_start: NWA_RAM.start as *const u8,
+    ram_end: NWA_RAM.end as *const u8,
+    name_start: DEVICE_NAME.as_ptr(),
+    name_end: DEVICE_NAME.as_ptr().wrapping_add(DEVICE_NAME.len()),
+    magic_end: USERLAND_MAGIC,
+};
+
+const _: () = assert!(SIZE + 24 <= memory::NWA_FS.end - memory::NWA_FS.start);
+
 pub fn prepare(owner: u32, flash: Range<u32>) -> Result<usize, Error> {
     let files = memory::alloc_fs(owner)?;
     fill(unsafe { core::slice::from_raw_parts_mut(files as *mut u8, SIZE + 8) });
-    // Epsilon's record cache sits after the buffer's end magic: a triple (accessible size,
-    // checksum, pointer). A zeroed pointer and checksum is an empty cache the apps accept, so a
-    // record removed or resized in the middle gets its cache cleared instead of refused.
     unsafe { ((files + SIZE + 20) as *mut u32).write_volatile(SIZE as u32) };
     let name = DEVICE_NAME.as_ptr_range();
     let slot_info = [
@@ -64,7 +100,6 @@ pub fn prepare(owner: u32, flash: Range<u32>) -> Result<usize, Error> {
 
 fn fill(files: &mut [u8]) {
     files[..4].copy_from_slice(&MAGIC);
-    // Epsilon's FileSystem is a magic header, a SIZE-byte buffer, then a footer magic.
     files[SIZE + 4..SIZE + 8].copy_from_slice(&MAGIC);
     let mut at = 4;
     let mut index = 0;

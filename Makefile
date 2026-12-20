@@ -65,11 +65,7 @@ kernel: | $(BUILD)
 	@set -eu; \
 	page_size=4096; \
 	kernel_size=$$(stat -c %s $(KERNEL_BIN)); \
-	header_offset=131072; \
-	test $$kernel_size -le $$header_offset || { echo "kernel outgrew the Epsilon userland header at +$$header_offset" >&2; exit 1; }; \
 	library_start=$$((($(FLASH_START) + kernel_size + 15) & ~15)); \
-	header_end=$$(($(FLASH_START) + header_offset + 0x40)); \
-	if [ $$library_start -lt $$header_end ]; then library_start=$$header_end; fi; \
 	$(LLD) -T tools/library.ld --gc-sections --defsym=__shared_flash=$$library_start \
 		$(addprefix --undefined=,$(SHARED_EXPORTS)) target/thumbv7em-none-eabihf/release/libgraphite_ui_library.a -o $(LIBRARY_ELF); \
 	$(OBJCOPY) -O binary $(LIBRARY_ELF) $(LIBRARY_BIN); \
@@ -86,7 +82,6 @@ kernel: | $(BUILD)
 		cat $(BUILD)/$$app.bin >> $(APPS_BIN); \
 	done; \
 	apps_end=$$((apps_start + $$(stat -c %s $(APPS_BIN)))); \
-	python3 tools/eps_userland.py $(BUILD)/eps-userland.bin --apps-start=$$apps_end; \
 	cargo rustc --release --package librecalc-kernel -- \
 		-C link-arg=--defsym=__apps_start=$$apps_start -C link-arg=--defsym=__apps_end=$$apps_end \
 		-C link-arg=--defsym=__boot_app=$$apps_start; \
@@ -94,8 +89,6 @@ kernel: | $(BUILD)
 	$(OBJCOPY) -O binary $(BUILD)/librecalc-kernel.elf $(KERNEL_BIN); \
 	test "$$(stat -c %s $(KERNEL_BIN))" = "$$kernel_size" || { echo "Kernel size changed after relinking" >&2; exit 1; }; \
 	cp $(KERNEL_BIN) $(FIRMWARE_BIN); \
-	truncate -s $$header_offset $(FIRMWARE_BIN); \
-	cat $(BUILD)/eps-userland.bin >> $(FIRMWARE_BIN); \
 	truncate -s $$((library_start - $(FLASH_START))) $(FIRMWARE_BIN); \
 	cat $(LIBRARY_BIN) >> $(FIRMWARE_BIN); \
 	truncate -s $$((apps_start - $(FLASH_START))) $(FIRMWARE_BIN); \
