@@ -24,8 +24,8 @@ pub const N0110_RAM: Range<usize> = 0x2000_0000..0x2004_0000;
 static DEVICE_NAME: &[u8] = b"LibreCalc\0";
 
 pub fn prepare(owner: u32, flash: Range<u32>) -> Result<usize, Error> {
-    let files = memory::alloc(owner, SIZE, false)?;
-    fill(unsafe { core::slice::from_raw_parts_mut(files as *mut u8, SIZE) });
+    let files = memory::alloc(owner, SIZE + 8, false)?;
+    fill(unsafe { core::slice::from_raw_parts_mut(files as *mut u8, SIZE + 8) });
     let name = DEVICE_NAME.as_ptr_range();
     let slot_info = [
         SLOT_INFO_MAGIC,
@@ -60,6 +60,8 @@ pub fn prepare(owner: u32, flash: Range<u32>) -> Result<usize, Error> {
 
 fn fill(files: &mut [u8]) {
     files[..4].copy_from_slice(&MAGIC);
+    // Epsilon's FileSystem is a magic header, a SIZE-byte buffer, then a footer magic.
+    files[SIZE + 4..SIZE + 8].copy_from_slice(&MAGIC);
     let mut at = 4;
     let mut index = 0;
     while let Ok(key) = storage::keys(PREFIX, index) {
@@ -71,7 +73,7 @@ fn fill(files: &mut [u8]) {
         let rest = storage::get(&key_for(REST, name)).unwrap_or(&[]);
         let size = 2 + name.len() + 1 + content.len() + rest.len();
         // Two zero bytes must stay after the last file.
-        if name.is_empty() || name.contains(&0) || size > u16::MAX.into() || at + size + 2 > SIZE {
+        if name.is_empty() || name.contains(&0) || size > u16::MAX.into() || at + size + 2 > SIZE + 4 {
             continue;
         }
         let record = &mut files[at..at + size];
@@ -86,7 +88,7 @@ fn fill(files: &mut [u8]) {
 }
 
 pub fn save(files: usize) {
-    let files = unsafe { core::slice::from_raw_parts(files as *const u8, SIZE) };
+    let files = unsafe { core::slice::from_raw_parts(files as *const u8, SIZE + 4) };
     if !parse(files, |_, _| {}) {
         return;
     }
