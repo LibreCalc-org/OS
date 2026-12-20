@@ -24,8 +24,12 @@ pub const N0110_RAM: Range<usize> = 0x2000_0000..0x2004_0000;
 static DEVICE_NAME: &[u8] = b"LibreCalc\0";
 
 pub fn prepare(owner: u32, flash: Range<u32>) -> Result<usize, Error> {
-    let files = memory::alloc(owner, SIZE + 8, false)?;
+    let files = memory::alloc_fs(owner)?;
     fill(unsafe { core::slice::from_raw_parts_mut(files as *mut u8, SIZE + 8) });
+    // Epsilon's record cache sits after the buffer's end magic: a triple (accessible size,
+    // checksum, pointer). A zeroed pointer and checksum is an empty cache the apps accept, so a
+    // record removed or resized in the middle gets its cache cleared instead of refused.
+    unsafe { ((files + SIZE + 20) as *mut u32).write_volatile(SIZE as u32) };
     let name = DEVICE_NAME.as_ptr_range();
     let slot_info = [
         SLOT_INFO_MAGIC,
