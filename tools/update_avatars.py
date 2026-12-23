@@ -12,7 +12,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 SETTINGS = ROOT / "apps/settings/src"
-ENTRY = re.compile(r'github:\s*"@([^"]+)".*?avatar:\s*include_bytes!\("([^"]+)"\)', re.S)
+ENTRY = re.compile(r'contributor!\(\s*"([^"]+)"')
 
 
 def encode(png: bytes) -> bytes:
@@ -34,13 +34,13 @@ def main() -> int:
     if not entries:
         print("no contributors found in apps/settings/src/lib.rs", file=sys.stderr)
         return 1
-    for user, path in entries:
+    for user in entries:
         request = urllib.request.Request(
             f"https://github.com/{user}.png?size=128", headers={"User-Agent": "librecalc-tools"}
         )
         with urllib.request.urlopen(request, timeout=30) as response:
             data = encode(response.read())
-        target = SETTINGS / path
+        target = SETTINGS / "img" / f"{user}.p5"
         if target.exists() and target.read_bytes() == data:
             continue
         target.write_bytes(data)

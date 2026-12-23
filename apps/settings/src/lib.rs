@@ -97,27 +97,23 @@ struct Contributor {
     avatar: &'static [u8],
 }
 
+macro_rules! contributor {
+    ($name:literal, $role:literal) => {
+        Contributor {
+            github: concat!("@", $name),
+            role: $role,
+            avatar: include_bytes!(concat!("img/", $name, ".p5")),
+        }
+    };
+}
+
 const CONTRIBUTORS: &[Contributor] = &[
-    Contributor {
-        github: "@andr3i1010",
-        role: "Lead Dev",
-        avatar: include_bytes!("img/andr3i1010.p5"),
-    },
-    Contributor {
-        github: "@Bjarnos",
-        role: "Lead Dev",
-        avatar: include_bytes!("img/bjarnos.p5"),
-    },
-    Contributor {
-        github: "@404BugX",
-        role: "Dev",
-        avatar: include_bytes!("img/404bugx.p5"),
-    },
-    Contributor {
-        github: "@InformatiquePro",
-        role: "Dev",
-        avatar: include_bytes!("img/ipro.p5"),
-    },
+    contributor!("andr3i1010", "Lead Dev"),
+    contributor!("Bjarnos", "Lead Dev"),
+    contributor!("404BugX", "Contributor"),
+    contributor!("elaralia", "Contributor"),
+    contributor!("Gaphilly", "Contributor"),
+    contributor!("InformatiquePro", "Retired Dev"),
 ];
 
 /// How deep a page is, to slide forwards when going deeper and backwards when coming back.
