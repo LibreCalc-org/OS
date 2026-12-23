@@ -182,7 +182,6 @@ fn main() -> u32 {
         };
         ui.status_bar(title);
 
-        // Its tabs sit above the content, which does not scroll.
         if page == Page::Clock {
             clock.show(ui, s);
             return;

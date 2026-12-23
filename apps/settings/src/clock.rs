@@ -5,17 +5,14 @@ use graphite_ui::{Align, Font, Tabs, Ui};
 use librecalc_i18n::Lang;
 use n0120_hardware::keyboard::Key;
 
-/// The clock and stopwatch page. The stopwatch keeps running while other pages are shown.
 #[derive(Default)]
 pub struct Clock {
     tab: Tabs,
-    /// When the stopwatch was last started, while it runs.
     started_us: Option<u64>,
     accumulated_us: u64,
 }
 
 impl Clock {
-    /// Puts the focus back on the tab bar, for when the page opens.
     pub fn open(&mut self) {
         self.tab.active = false;
     }
