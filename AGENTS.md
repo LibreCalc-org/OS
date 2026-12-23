@@ -7,6 +7,37 @@
   Instead, ask the user for permission and create a PR for
   [LibreCalc-org/Docs](https://github.com/LibreCalc-org/Docs).
 
+## Pull requests
+
+- One feature or fix per PR. Split out unrelated refactors, UI tweaks and tooling.
+- Use a short imperative title. In the body, say what changed, how it was
+  tested (unit tests, emulator, real N0120) and what was not tested.
+- Include emulator screenshots for UI changes, and the size of
+  `build/librecalc-firmware.bin` before and after for firmware changes.
+- Run `make all` and `make test` first. CI skips PRs that only touch `.py` or
+  `.md`, and never runs `tools/test_*.py`, so run those yourself.
+- Format only the code you changed. Don't mix in repo-wide `cargo fmt` changes.
+- Never run `tools/release.sh` or `make release`, and don't bump the version in
+  `Cargo.toml`. Releases are for admins only: the script pushes a commit and a tag.
+
+## Codebase
+
+- Syscall numbers are ABI: never renumber or reuse one. When adding or changing
+  a syscall in `kernel/abi/src/syscalls.rs`, bump `abi_version` there.
+- Setting values, store keys and saved data outlive updates. Don't change their
+  meaning or layout without handling old data. Append new languages at the end
+  of `LANGUAGES`.
+- UI text goes in `languages/*.json`, in `en`, `fr` and `nl` together. A missing
+  translation is only a build warning.
+- Check `ui`, `ui/plot` and `math/numeric` before writing a helper in an app.
+  Share large helpers with `#[shared("symbol")]` and add the symbol to
+  `SHARED_EXPORTS` in the `Makefile`.
+- Save app data with `save` from `ui/src/shared.rs`, not `store_set`, so the user
+  is told when saving fails.
+- Don't edit `vendor/eigenmath/eigenmath.c` by hand only: make the change in
+  `port.py` too. Check the README in other vendored folders first.
+- Start new source files with the `SPDX-License-Identifier` line.
+
 ## Debugging in the N0120 emulator
 
 LibreCalc runs on the NumWorks N0120. To see what the firmware actually does
@@ -99,10 +130,14 @@ needed. Load the ELF that matches the address:
 |---|---|---|
 | `0x0800_0000`–`0x0807_FFFF` | bootloader (internal flash) | `build/librecalc-bootloader.elf` |
 | `0x2000_0000`… | RAM (while in the bootloader, its RAM-resident code) | `build/librecalc-bootloader.elf` |
-| `0x9000_0000`–`0x9007_FFFF` | kernel | `build/librecalc-kernel.elf` |
-| `0x9008_0000`–`0x900B_FFFF` | `graphite-ui` library | `build/graphite-ui.elf` |
-| `0x900C_0000`–`0x900F_FFFF` | math library | `build/librecalc-math.elf` |
-| `0x9010_0000`… | apps, 4 KiB-aligned in `make` order (`home` first) | `build/<app>.elf` |
+| `0x9000_0000`… | kernel | `build/librecalc-kernel.elf` |
+| after the kernel | shared library (`graphite-ui`, plot, math, translations) | `build/graphite-ui.elf` |
+| after the library | apps, 32-byte aligned in `make` order (`home` first) | `build/<app>.elf` |
+
+The library and app addresses can change with every build. To find the ELF that contains
+a PC, list the load ranges with `readelf -lW build/*.elf | grep -E '^File|LOAD'`.
+Ignore ELFs left over from removed apps: `make` doesn't delete them, and their ranges
+overlap current apps.
 
 To turn a faulting PC into a source line, run `addr2line -fe <elf> <pc>` with
 `arm-none-eabi-addr2line` or `llvm-addr2line`. `--gdb-serve` also works for
