@@ -773,7 +773,9 @@ dependencies = [
  "graphite-ui",
  "libm",
  "librecalc-abi",
+ "librecalc-eigenmath",
  "librecalc-i18n",
+ "librecalc-math",
  "librecalc-numeric",
  "n0120-hardware",
 ]

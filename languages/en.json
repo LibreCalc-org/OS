@@ -445,7 +445,8 @@
     "tabs": [
       "Functions",
       "Graph",
-      "Table"
+      "Table",
+      "3D"
     ],
     "tabs_hint": "Switch",
     "back_tabs": "Tabs",
@@ -488,7 +489,16 @@
     "columns": "Columns",
     "start": "x start",
     "step": "Step",
-    "table_settings": "Table settings"
+    "table_settings": "Table settings",
+    "style": "Style",
+    "range": "Range",
+    "back_list": "List",
+    "surface": "Surface",
+    "solid": "Solid",
+    "space_help": [
+      "rev(f(x),x,a,b): turn y=f(x) about the x-axis",
+      "rev(g(y),y,a,b): turn x=g(y) about the y-axis"
+    ]
   },
   "sequences": {
     "list": "Sequences",

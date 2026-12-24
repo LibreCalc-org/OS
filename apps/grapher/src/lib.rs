@@ -6,7 +6,9 @@ extern crate alloc;
 mod functions;
 mod graph;
 mod saved;
+mod space;
 mod table;
+mod view;
 
 use alloc::{format, string::String, vec::Vec};
 use functions::{Functions, NAMES, Problem};
@@ -19,6 +21,7 @@ use librecalc_numeric::Angle;
 use n0120_hardware::keyboard::Key;
 use saved::Saved;
 use table::Table;
+use view::View;
 
 librecalc_abi::app!(
     "apps.grapher",
@@ -31,12 +34,15 @@ const SAVE_DELAY: u64 = 1_500_000;
 
 const FUNCTIONS: usize = 0;
 const GRAPH: usize = 1;
+const SPACE: usize = 3;
 
 struct App {
     tabs: Tabs,
     functions: Functions,
     graph: Graph,
     table: Table,
+    space: View,
+    space_changed: bool,
     row: usize,
     row_menu: Option<usize>,
     angle: Angle,
@@ -52,6 +58,7 @@ fn main() -> u32 {
         step: "1".into(),
     });
     let functions = Functions::new(saved.functions, angle);
+    let (texts, camera) = saved::load_space().unwrap_or_default();
     let mut app = App {
         tabs: Tabs {
             selected: FUNCTIONS,
@@ -60,6 +67,8 @@ fn main() -> u32 {
         functions,
         graph: Graph::new(saved.window),
         table: Table::new(saved.start, saved.step),
+        space: View::new(texts, camera, angle),
+        space_changed: false,
         row: 0,
         row_menu: None,
         angle,
@@ -82,6 +91,10 @@ impl App {
             step: self.table.step_text.clone(),
         };
         saved::save(&saved);
+        if self.space_changed {
+            saved::save_space(&self.space.texts(), &self.space.camera);
+            self.space_changed = false;
+        }
         self.changed_at = None;
     }
 
@@ -90,6 +103,7 @@ impl App {
         match self.tabs.selected {
             FUNCTIONS => ui.set_focus(self.row),
             GRAPH => self.graph.enter(&self.functions),
+            SPACE => self.space.enter(ui),
             _ => {}
         }
     }
@@ -107,6 +121,11 @@ fn frame(ui: &mut Ui, app: &mut App) {
         let leave = match app.tabs.selected {
             FUNCTIONS => functions_keys(ui, app),
             GRAPH => app.graph.keys(ui, &app.functions, &mut changed),
+            SPACE => {
+                let leave = app.space.keys(ui, &mut changed);
+                app.space_changed |= changed;
+                leave
+            }
             _ => app.table.keys(ui, &app.functions),
         };
         if leave {
@@ -127,6 +146,7 @@ fn frame(ui: &mut Ui, app: &mut App) {
     match app.tabs.selected {
         FUNCTIONS => functions_screen(ui, app, &mut changed),
         GRAPH => app.graph.show(ui, &app.functions, inside, &mut changed),
+        SPACE => app.space.show(ui),
         _ => app.table.show(ui, &app.functions, inside),
     }
     // After the graph, whose search may just have ended.
@@ -144,6 +164,7 @@ fn frame(ui: &mut Ui, app: &mut App) {
         ]
         .into(),
         GRAPH => app.graph.hints(),
+        SPACE => app.space.hints(),
         _ => app.table.hints(&app.functions),
     };
     let hints: Vec<(&str, &str)> = hints

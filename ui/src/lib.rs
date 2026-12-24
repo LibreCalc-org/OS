@@ -3,7 +3,7 @@
 
 extern crate alloc;
 
-use alloc::string::String;
+use alloc::{rc::Rc, string::String, vec::Vec};
 use n0120_hardware::Rect;
 
 pub mod editor;
@@ -97,6 +97,102 @@ impl Canvas<'_> {
             pixels
                 .iter_mut()
                 .for_each(|pixel| *pixel = mix(*pixel, color, alpha));
+        }
+    }
+
+    fn mesh(&mut self, mesh: &Mesh, origin: Rect) {
+        let (top, bottom) = (
+            i32::from(self.area.y),
+            i32::from(self.area.y + self.area.height),
+        );
+        for &(color, corner) in &mesh.faces {
+            let corner = usize::from(corner);
+            let around = [
+                corner,
+                corner + 1,
+                corner + mesh.stride + 1,
+                corner + mesh.stride,
+            ];
+            let [a, b, c, d] = around.map(|index| {
+                let (x, y) = mesh.points[index];
+                (
+                    i32::from(origin.x) + i32::from(x),
+                    i32::from(origin.y) + i32::from(y),
+                )
+            });
+            if a.1.min(b.1).min(c.1).min(d.1) >= bottom || a.1.max(b.1).max(c.1).max(d.1) < top {
+                continue;
+            }
+            let mut edge = color;
+            if mesh.fill {
+                self.triangle([a, b, c], color);
+                self.triangle([a, c, d], color);
+                edge = mix(color, 0, 102);
+            }
+            if mesh.edges {
+                for (from, to) in [(a, b), (b, c), (c, d), (d, a)] {
+                    self.line(from, to, edge);
+                }
+            }
+        }
+    }
+
+    fn triangle(&mut self, mut points: [(i32, i32); 3], color: u16) {
+        for (a, b) in [(0, 1), (1, 2), (0, 1)] {
+            if points[b].1 < points[a].1 {
+                points.swap(a, b);
+            }
+        }
+        let [(x0, y0), (x1, y1), (x2, y2)] = points.map(|(x, y)| (x as f32, y as f32));
+        let top = points[0].1.max(self.area.y.into());
+        let bottom = points[2].1.min(i32::from(self.area.y + self.area.height));
+        let edge = |from: (f32, f32), to: (f32, f32), y: f32| {
+            from.0 + (to.0 - from.0) * (y - from.1) / (to.1 - from.1)
+        };
+        for y in top..bottom {
+            let middle = y as f32 + 0.5;
+            let xa = edge((x0, y0), (x2, y2), middle);
+            let xb = if middle < y1 {
+                edge((x0, y0), (x1, y1), middle)
+            } else {
+                edge((x1, y1), (x2, y2), middle)
+            };
+            let column = |x: f32| {
+                let whole = (x - 0.5) as i32;
+                whole + i32::from(x - 0.5 > whole as f32)
+            };
+            self.span(y, column(xa.min(xb)), column(xa.max(xb)), color, 255);
+        }
+    }
+
+    fn line(&mut self, from: (i32, i32), to: (i32, i32), color: u16) {
+        let ((mut x0, mut y0), (x1, y1)) = (from, to);
+        let (top, bottom) = (
+            i32::from(self.area.y),
+            i32::from(self.area.y + self.area.height),
+        );
+        if y0.max(y1) < top || y0.min(y1) >= bottom {
+            return;
+        }
+        let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
+        let (sx, sy) = (if x0 < x1 { 1 } else { -1 }, if y0 < y1 { 1 } else { -1 });
+        let mut err = dx + dy;
+        for _ in 0..4000 {
+            if (top..bottom).contains(&y0) {
+                self.span(y0, x0, x0 + 1, color, 255);
+            }
+            if (x0, y0) == (x1, y1) {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 >= dy {
+                err += dy;
+                x0 += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y0 += sy;
+            }
         }
     }
 
@@ -207,6 +303,15 @@ pub struct Command {
     pub shape: Shape,
 }
 
+#[derive(PartialEq, Eq)]
+pub struct Mesh {
+    pub points: Vec<(i16, i16)>,
+    pub faces: Vec<(u16, u16)>,
+    pub stride: usize,
+    pub fill: bool,
+    pub edges: bool,
+}
+
 #[derive(Clone, PartialEq)]
 pub enum Shape {
     Fill {
@@ -228,6 +333,7 @@ pub enum Shape {
         width: u8,
         alpha: u8,
     },
+    Mesh(Rc<Mesh>),
 }
 
 library! {
@@ -291,6 +397,7 @@ library! {
                         }
                     }
                 }
+                Shape::Mesh(ref mesh) => canvas.mesh(mesh, rect),
                 Shape::Image(data, radius) => {
                     let w = usize::from(rect.width.max(0) as u16);
                     let palette = data.starts_with(b"LC5\0").then(|| &data[4..68]);

@@ -445,7 +445,8 @@
     "tabs": [
       "Fonctions",
       "Graphique",
-      "Tableau"
+      "Tableau",
+      "3D"
     ],
     "tabs_hint": "Changer",
     "back_tabs": "Onglets",
@@ -488,7 +489,16 @@
     "columns": "Colonnes",
     "start": "x début",
     "step": "Pas",
-    "table_settings": "Réglages du tableau"
+    "table_settings": "Réglages du tableau",
+    "style": "Style",
+    "range": "Étendue",
+    "back_list": "Liste",
+    "surface": "Surface",
+    "solid": "Solide",
+    "space_help": [
+      "rev(f(x),x,a,b) : y=f(x) tourne autour de l'axe x",
+      "rev(g(y),y,a,b) : x=g(y) tourne autour de l'axe y"
+    ]
   },
   "sequences": {
     "list": "Suites",

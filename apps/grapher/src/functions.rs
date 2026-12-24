@@ -16,6 +16,17 @@ pub enum Problem {
     Circular,
 }
 
+impl Problem {
+    pub fn of(error: Error) -> Option<Self> {
+        match error {
+            Error::Empty => None,
+            Error::Syntax => Some(Problem::Syntax),
+            Error::Unknown(name) => Some(Problem::Unknown(name)),
+            Error::TooComplex => Some(Problem::TooComplex),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Function {
     pub text: String,
@@ -30,7 +41,7 @@ pub struct Functions {
     angle: Angle,
 }
 
-fn shared(name: &str) -> Option<f64> {
+pub fn shared(name: &str) -> Option<f64> {
     graphite_ui::shared::variable(name).and_then(|text| librecalc_numeric::value_of(&text))
 }
 
@@ -104,10 +115,7 @@ impl Functions {
         for item in &mut self.items {
             (item.expr, item.problem) = match parse(&item.text, &names, self.angle) {
                 Ok(expr) => (Some(expr), None),
-                Err(Error::Empty) => (None, None),
-                Err(Error::Syntax) => (None, Some(Problem::Syntax)),
-                Err(Error::Unknown(name)) => (None, Some(Problem::Unknown(name))),
-                Err(Error::TooComplex) => (None, Some(Problem::TooComplex)),
+                Err(error) => (None, Problem::of(error)),
             };
         }
         let circular: Vec<usize> = (0..NAMES.len())

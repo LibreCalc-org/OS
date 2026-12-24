@@ -11,6 +11,8 @@ graphite-plot.workspace = true
 graphite-ui.workspace = true
 libm = "0.2"
 librecalc-abi.workspace = true
+librecalc-eigenmath = { path = "../../math/eigenmath" }
 librecalc-i18n.workspace = true
+librecalc-math = { path = "../../math" }
 librecalc-numeric.workspace = true
 n0120-hardware.workspace = true

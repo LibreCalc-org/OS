@@ -100,7 +100,7 @@ impl Window {
         if values.is_empty() {
             return;
         }
-        values.sort_by(f64::total_cmp);
+        librecalc_numeric::sort_f64(&mut values);
         let cut = if values.len() >= 50 {
             values.len() / 50
         } else {
