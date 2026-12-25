@@ -139,7 +139,10 @@ fn source(editor: &Editor) -> String {
 }
 
 fn next_indent(line: &str) -> String {
-    let mut indent: String = line.chars().take_while(|&c| c == ' ').collect();
+    let mut indent: String = line
+        .chars()
+        .take_while(|c| editor::BLANK.contains(c))
+        .collect();
     if line.trim_end().ends_with(':') {
         indent.push_str("    ");
     }
@@ -251,7 +254,11 @@ fn main() -> u32 {
                         .font(Font::Small)
                         .color(secondary);
                     ui.text_field("snake", name).on_change(|changed| {
-                        *name = changed;
+                        if changed.strip_suffix(".py").unwrap_or(&changed).len()
+                            <= scripts::MAX_NAME
+                        {
+                            *name = changed;
+                        }
                         *error = None;
                     });
                     if let Some(problem) = error {
