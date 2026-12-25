@@ -55,7 +55,7 @@ enum Popup {
     Delete(String),
     Toolbox,
     Category(usize),
-    Message(&'static str),
+    Unsaved { message: &'static str, home: bool },
 }
 
 #[derive(Default)]
@@ -129,6 +129,15 @@ fn run(source: &str, repl: bool, name: &str) -> Outcome {
     outcome
 }
 
+/// What the editor saves. The store holds no empty scripts.
+fn source(editor: &Editor) -> String {
+    let mut source = editor.text();
+    if source.is_empty() {
+        source.push('\n');
+    }
+    source
+}
+
 fn next_indent(line: &str) -> String {
     let mut indent: String = line.chars().take_while(|&c| c == ' ').collect();
     if line.trim_end().ends_with(':') {
@@ -162,6 +171,15 @@ fn main() -> u32 {
         let idle = matches!(popup, Popup::None);
         let mut next = None;
         let mut target = None;
+        if let (true, Screen::Editor { file, editor }) = (ui.leaving(), &screen)
+            && let Err(error) = scripts::save(file, &source(editor))
+        {
+            ui.stay();
+            popup = Popup::Unsaved {
+                message: scripts::error_message(error),
+                home: true,
+            };
+        }
         if idle && matches!(screen, Screen::Scripts | Screen::Shell) {
             let (action, wait) = transfer::poll();
             ui.repaint_after(wait);
@@ -268,10 +286,7 @@ fn main() -> u32 {
                         // Both save; Var then runs the script in the shell.
                         let run_it = ui.take(Key::Var);
                         ui.take(Key::Back);
-                        let mut source = editor.text();
-                        if source.is_empty() {
-                            source.push('\n');
-                        }
+                        let source = source(editor);
                         match scripts::save(file, &source) {
                             Ok(()) if run_it && ready => {
                                 run(&source, false, file);
@@ -279,7 +294,12 @@ fn main() -> u32 {
                                 ui.repaint_all();
                             }
                             Ok(()) => next = Some(Screen::Scripts),
-                            Err(error) => popup = Popup::Message(scripts::error_message(error)),
+                            Err(error) => {
+                                popup = Popup::Unsaved {
+                                    message: scripts::error_message(error),
+                                    home: false,
+                                }
+                            }
                         }
                     }
                 }
@@ -367,9 +387,17 @@ fn main() -> u32 {
                         }
                     });
             }
-            Popup::Message(message) => {
-                ui.dialog(s.t(message), "", &["OK"])
-                    .on_change(|_| popup = Popup::None);
+            Popup::Unsaved { message, home } => {
+                let buttons = [s.t("python.cancel"), s.t("python.discard")];
+                ui.dialog(s.t("python.not_saved"), s.t(message), &buttons)
+                    .on_change(|picked| {
+                        popup = Popup::None;
+                        match picked {
+                            1 if home => ui.exit(0),
+                            1 => next = Some(Screen::Scripts),
+                            _ => {}
+                        }
+                    });
             }
             Popup::Toolbox => {
                 let mut picked_category = false;

@@ -112,7 +112,7 @@ impl App {
         let open = !matches!(self.dialog, Dialog::None);
         let back = !open && ui.pressed(Key::Back);
         // Saved when the user moves on from what they typed, and before HOME closes the app.
-        if self.dirty && (ui.held(Key::Home) || back || ui.focus != self.focus) {
+        if self.dirty && (ui.leaving() || back || ui.focus != self.focus) {
             self.save();
         }
         self.focus = ui.focus;

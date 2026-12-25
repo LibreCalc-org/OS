@@ -253,6 +253,9 @@ fn main() -> u32 {
             start = false;
             ui.set_focus(inputs.law);
         }
+        if ui.leaving() {
+            inputs.save();
+        }
         if ui.take(Key::Back) {
             inputs.save();
             match screen {

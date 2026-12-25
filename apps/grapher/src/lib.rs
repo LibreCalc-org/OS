@@ -162,7 +162,7 @@ fn frame(ui: &mut Ui, app: &mut App) {
     }
     if let Some(at) = app.changed_at {
         let due = at + SAVE_DELAY;
-        if now >= due {
+        if now >= due || ui.leaving() {
             app.save();
         } else {
             ui.repaint_after((due - now) / 1000 + 1);

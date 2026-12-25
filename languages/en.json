@@ -729,6 +729,8 @@
     "name_taken": "A script already has this name",
     "storage_full": "Not enough storage to save the script",
     "script_too_large": "The script is larger than 32 KiB",
+    "not_saved": "Not saved",
+    "discard": "Discard",
     "no_memory": "Not enough memory to start Python"
   },
   "browser": {

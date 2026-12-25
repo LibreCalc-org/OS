@@ -729,6 +729,8 @@
     "name_taken": "Er is al een script met deze naam",
     "storage_full": "Niet genoeg opslag om het script te bewaren",
     "script_too_large": "Het script is groter dan 32 KiB",
+    "not_saved": "Niet opgeslagen",
+    "discard": "Weggooien",
     "no_memory": "Niet genoeg geheugen om Python te starten"
   },
   "browser": {

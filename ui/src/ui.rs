@@ -929,6 +929,15 @@ impl Ui {
         key.is_pressed(self.held)
     }
 
+    /// True in the last frame before HOME closes the app: the time to save, even under a dialog.
+    pub fn leaving(&self) -> bool {
+        Key::Home.is_pressed(self.keys)
+    }
+
+    pub fn stay(&mut self) {
+        self.keys &= !(1 << Key::Home as u8);
+    }
+
     /// How often the arrow or Backspace held down has repeated, 0 on its press.
     pub fn repeats(&self) -> u32 {
         self.repeat.1

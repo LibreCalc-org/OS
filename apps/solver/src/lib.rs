@@ -397,6 +397,9 @@ impl App {
 
     fn frame(&mut self, ui: &mut Ui) {
         let s = Lang::current();
+        if ui.leaving() {
+            self.save();
+        }
         if ui.take(Key::Back) {
             self.back(ui);
         }
