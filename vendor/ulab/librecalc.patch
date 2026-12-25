@@ -1,0 +1,471 @@
+--- a/ndarray.c
++++ b/ndarray.c
+@@ -465,10 +465,11 @@
+ void ndarray_assign_elements(ndarray_obj_t *ndarray, mp_obj_t iterable, uint8_t dtype, size_t *idx) {
+     // assigns a single row in the tensor
+     mp_obj_t item;
++    size_t columns = ndarray->shape[ULAB_MAX_DIMS - 1], length = 0;
+     if(ndarray->boolean) {
+         uint8_t *array = (uint8_t *)ndarray->array;
+         array += *idx;
+-        while ((item = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) {
++        while (((item = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) && (++length <= columns)) {
+             if(mp_obj_is_true(item)) {
+                 *array = 1;
+             }
+@@ -476,7 +477,7 @@
+             (*idx)++;
+         }
+     } else {
+-        while ((item = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) {
++        while (((item = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) && (++length <= columns)) {
+             #if ULAB_SUPPORTS_COMPLEX
+                 mp_float_t real;
+                 mp_float_t imag;
+@@ -492,6 +493,10 @@
+             #endif
+         }
+     }
++    // only the first row determined the shape
++    if(length != columns) {
++        mp_raise_ValueError(MP_ERROR_TEXT("rows must have the same length"));
++    }
+ }
+ 
+ bool ndarray_is_dense(ndarray_obj_t *ndarray) {
+@@ -756,7 +761,7 @@
+     mp_obj_iter_buf_t iter_buf[ULAB_MAX_DIMS];
+     mp_obj_t iterable[ULAB_MAX_DIMS];
+     // inspect only the very first element in each dimension; this is fast,
+-    // but not completely safe, e.g., length compatibility is not checked
++    // ndarray_assign_elements checks the length of the other rows
+     mp_obj_t item = obj;
+ 
+     while(1) {
+@@ -1581,13 +1586,25 @@
+         op = MP_BINARY_OP_TRUE_DIVIDE;
+     }
+ 
++    bool inplace = (op == MP_BINARY_OP_INPLACE_ADD) || (op == MP_BINARY_OP_INPLACE_MULTIPLY) || (op == MP_BINARY_OP_INPLACE_POWER) ||
++        (op == MP_BINARY_OP_INPLACE_SUBTRACT) || (op == MP_BINARY_OP_INPLACE_TRUE_DIVIDE) || (op == MP_BINARY_OP_INPLACE_MODULO);
++    if(inplace) {
++        // the loops would read elements of an overlapping view that they have already changed
++        if((lhs != rhs) && (lhs->origin == rhs->origin)) {
++            rhs = ndarray_copy_view(rhs);
++        }
++        // such an integer is a uint16 only because it doesn't fit in an int16
++        if(mp_obj_is_int(robj) && (lhs->dtype == NDARRAY_INT16) && (rhs->dtype == NDARRAY_UINT16)) {
++            mp_raise_TypeError(MP_ERROR_TEXT("cannot cast output with casting rule"));
++        }
++    }
++
+     uint8_t ndim = 0;
+     size_t *shape = m_new0(size_t, ULAB_MAX_DIMS);
+     int32_t *lstrides = m_new0(int32_t, ULAB_MAX_DIMS);
+     int32_t *rstrides = m_new0(int32_t, ULAB_MAX_DIMS);
+     uint8_t broadcastable;
+-    if((op == MP_BINARY_OP_INPLACE_ADD) || (op == MP_BINARY_OP_INPLACE_MULTIPLY) || (op == MP_BINARY_OP_INPLACE_POWER) ||
+-        (op == MP_BINARY_OP_INPLACE_SUBTRACT) || (op == MP_BINARY_OP_INPLACE_TRUE_DIVIDE)) {
++    if(inplace) {
+         broadcastable = ndarray_can_broadcast_inplace(lhs, rhs, rstrides);
+     } else {
+         broadcastable = ndarray_can_broadcast(lhs, rhs, &ndim, shape, lstrides, rstrides);
+@@ -1606,6 +1623,9 @@
+             case MP_BINARY_OP_INPLACE_ADD:
+             case MP_BINARY_OP_INPLACE_MULTIPLY:
+             case MP_BINARY_OP_INPLACE_SUBTRACT:
++            case MP_BINARY_OP_INPLACE_MODULO:
++            case MP_BINARY_OP_MODULO:
++            case MP_BINARY_OP_FLOOR_DIVIDE:
+             case MP_BINARY_OP_ADD:
+             case MP_BINARY_OP_MULTIPLY:
+             case MP_BINARY_OP_SUBTRACT:
+--- a/ndarray_operators.c
++++ b/ndarray_operators.c
+@@ -279,100 +279,43 @@
+ }
+ #endif /* NDARRAY_HAS_BINARY_OP_ADD */
+ 
++#if NDARRAY_HAS_BINARY_OP_MODULO || NDARRAY_HAS_INPLACE_MODULO
++// the result has the sign of the divisor, as in python; integers are exact in mp_float_t
++static mp_float_t ndarray_modulo(mp_float_t lvalue, mp_float_t rvalue, uint8_t dtype) {
++    if((rvalue == 0) && (dtype != NDARRAY_FLOAT)) {
++        return 0;
++    }
++    mp_float_t result = MICROPY_FLOAT_C_FUN(fmod)(lvalue, rvalue);
++    if((result != 0) && ((result < 0) != (rvalue < 0))) {
++        result += rvalue;
++    }
++    return result;
++}
++#endif
++
+ #if NDARRAY_HAS_BINARY_OP_MODULO
+ mp_obj_t ndarray_binary_modulo(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
+                                         uint8_t ndim, size_t *shape, int32_t *lstrides, int32_t *rstrides) {
+ 
+-    ndarray_obj_t *results = NULL;
++    uint8_t dtype = NDARRAY_INT16;
++    if((lhs->dtype == NDARRAY_FLOAT) || (rhs->dtype == NDARRAY_FLOAT)
++        || ((lhs->dtype == NDARRAY_UINT16) && ((rhs->dtype == NDARRAY_INT8) || (rhs->dtype == NDARRAY_INT16)))
++        || ((lhs->dtype == NDARRAY_INT16) && (rhs->dtype == NDARRAY_UINT16))) {
++        dtype = NDARRAY_FLOAT;
++    } else if((lhs->dtype == NDARRAY_UINT16) || (rhs->dtype == NDARRAY_UINT16)) {
++        dtype = NDARRAY_UINT16;
++    } else if(lhs->dtype == rhs->dtype) {
++        dtype = lhs->dtype;
++    }
++    ndarray_obj_t *results = ndarray_new_dense_ndarray(ndim, shape, dtype);
++    uint8_t *array = (uint8_t *)results->array;
+     uint8_t *larray = (uint8_t *)lhs->array;
+     uint8_t *rarray = (uint8_t *)rhs->array;
+ 
+-    if(lhs->dtype == NDARRAY_UINT8) {
+-        if(rhs->dtype == NDARRAY_UINT8) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT8);
+-            BINARY_LOOP(results, uint8_t, uint8_t, uint8_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_INT8) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
+-            BINARY_LOOP(results, int16_t, uint8_t, int8_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_UINT16) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
+-            BINARY_LOOP(results, uint16_t, uint8_t, uint16_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_INT16) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
+-            BINARY_LOOP(results, int16_t, uint8_t, int16_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_FLOAT) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            MODULO_FLOAT_LOOP(results, mp_float_t, uint8_t, mp_float_t, larray, lstrides, rarray, rstrides);
+-        }
+-    } else if(lhs->dtype == NDARRAY_INT8) {
+-        if(rhs->dtype == NDARRAY_UINT8) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
+-            BINARY_LOOP(results, int16_t, int8_t, uint8_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_INT8) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT8);
+-            BINARY_LOOP(results, int8_t, int8_t, int8_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_UINT16) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
+-            BINARY_LOOP(results, int16_t, int8_t, int16_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_INT16) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
+-            BINARY_LOOP(results, int16_t, int8_t, int16_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_FLOAT) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            MODULO_FLOAT_LOOP(results, mp_float_t, int8_t, mp_float_t, larray, lstrides, rarray, rstrides);
+-        }
+-    } else if(lhs->dtype == NDARRAY_UINT16) {
+-        if(rhs->dtype == NDARRAY_UINT8) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
+-            BINARY_LOOP(results, uint16_t, uint16_t, uint8_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_INT8) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            BINARY_LOOP(results, mp_float_t, uint16_t, int8_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_UINT16) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
+-            BINARY_LOOP(results, uint16_t, uint16_t, uint16_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_INT16) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            BINARY_LOOP(results, mp_float_t, uint16_t, int16_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_FLOAT) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            MODULO_FLOAT_LOOP(results, mp_float_t, uint16_t, mp_float_t, larray, lstrides, rarray, rstrides);
+-        }
+-    } else if(lhs->dtype == NDARRAY_INT16) {
+-        if(rhs->dtype == NDARRAY_UINT8) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
+-            BINARY_LOOP(results, int16_t, int16_t, uint8_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_INT8) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
+-            BINARY_LOOP(results, int16_t, int16_t, int8_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_UINT16) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            BINARY_LOOP(results, mp_float_t, int16_t, uint16_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_INT16) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
+-            BINARY_LOOP(results, int16_t, int16_t, int16_t, larray, lstrides, rarray, rstrides, %);
+-        } else if(rhs->dtype == NDARRAY_FLOAT) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            MODULO_FLOAT_LOOP(results, mp_float_t, int16_t, mp_float_t, larray, lstrides, rarray, rstrides);
+-        }
+-    } else if(lhs->dtype == NDARRAY_FLOAT) {
+-        if(rhs->dtype == NDARRAY_UINT8) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            MODULO_FLOAT_LOOP(results, mp_float_t, mp_float_t, uint8_t, larray, lstrides, rarray, rstrides);
+-        } else if(rhs->dtype == NDARRAY_INT8) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            MODULO_FLOAT_LOOP(results, mp_float_t, mp_float_t, int8_t, larray, lstrides, rarray, rstrides);
+-        } else if(rhs->dtype == NDARRAY_UINT16) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            MODULO_FLOAT_LOOP(results, mp_float_t, mp_float_t, uint16_t, larray, lstrides, rarray, rstrides);
+-        } else if(rhs->dtype == NDARRAY_INT16) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            MODULO_FLOAT_LOOP(results, mp_float_t, mp_float_t, int16_t, larray, lstrides, rarray, rstrides);
+-        } else if(rhs->dtype == NDARRAY_FLOAT) {
+-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+-            MODULO_FLOAT_LOOP(results, mp_float_t, mp_float_t, mp_float_t, larray, lstrides, rarray, rstrides);
+-        }
+-    }
++    mp_float_t (*get_lhs)(void *) = ndarray_get_float_function(lhs->dtype);
++    mp_float_t (*get_rhs)(void *) = ndarray_get_float_function(rhs->dtype);
++    void (*set_result)(void *, mp_float_t ) = ndarray_set_float_function(dtype);
++    FUNC_POINTER_LOOP(results, array, get_lhs, get_rhs, larray, lstrides, rarray, rstrides, ndarray_modulo(lvalue, rvalue, dtype));
+ 
+     return MP_OBJ_FROM_PTR(results);
+ }
+@@ -1198,61 +1141,21 @@
+     if((lhs->dtype != NDARRAY_FLOAT) && (rhs->dtype == NDARRAY_FLOAT)) {
+         mp_raise_TypeError(MP_ERROR_TEXT("cannot cast output with casting rule"));
+     }
+-    uint8_t *larray = (uint8_t *)lhs->array;
+-    uint8_t *rarray = (uint8_t *)rhs->array;
+-    if(lhs->dtype == NDARRAY_FLOAT) {
+-        // Float lhs: use fmod since C does not support %= for floating-point types.
+-        if(rhs->dtype == NDARRAY_UINT8) {
+-            INPLACE_MODULO_FLOAT_LOOP(lhs, uint8_t, larray, rarray, rstrides);
+-        } else if(rhs->dtype == NDARRAY_INT8) {
+-            INPLACE_MODULO_FLOAT_LOOP(lhs, int8_t, larray, rarray, rstrides);
+-        } else if(rhs->dtype == NDARRAY_UINT16) {
+-            INPLACE_MODULO_FLOAT_LOOP(lhs, uint16_t, larray, rarray, rstrides);
+-        } else if(rhs->dtype == NDARRAY_INT16) {
+-            INPLACE_MODULO_FLOAT_LOOP(lhs, int16_t, larray, rarray, rstrides);
+-        } else {
+-            INPLACE_MODULO_FLOAT_LOOP(lhs, mp_float_t, larray, rarray, rstrides);
+-        }
+-    } else if(lhs->dtype == NDARRAY_UINT8) {
+-        if(rhs->dtype == NDARRAY_UINT8) {
+-            INPLACE_LOOP(lhs, uint8_t, uint8_t, larray, rarray, rstrides, %=);
+-        } else if(rhs->dtype == NDARRAY_INT8) {
+-            INPLACE_LOOP(lhs, uint8_t, int8_t, larray, rarray, rstrides, %=);
+-        } else if(rhs->dtype == NDARRAY_UINT16) {
+-            INPLACE_LOOP(lhs, uint8_t, uint16_t, larray, rarray, rstrides, %=);
+-        } else {
+-            INPLACE_LOOP(lhs, uint8_t, int16_t, larray, rarray, rstrides, %=);
+-        }
+-    } else if(lhs->dtype == NDARRAY_INT8) {
+-        if(rhs->dtype == NDARRAY_UINT8) {
+-            INPLACE_LOOP(lhs, int8_t, uint8_t, larray, rarray, rstrides, %=);
+-        } else if(rhs->dtype == NDARRAY_INT8) {
+-            INPLACE_LOOP(lhs, int8_t, int8_t, larray, rarray, rstrides, %=);
+-        } else if(rhs->dtype == NDARRAY_UINT16) {
+-            INPLACE_LOOP(lhs, int8_t, uint16_t, larray, rarray, rstrides, %=);
+-        } else {
+-            INPLACE_LOOP(lhs, int8_t, int16_t, larray, rarray, rstrides, %=);
+-        }
+-    } else if(lhs->dtype == NDARRAY_UINT16) {
+-        if(rhs->dtype == NDARRAY_UINT8) {
+-            INPLACE_LOOP(lhs, uint16_t, uint8_t, larray, rarray, rstrides, %=);
+-        } else if(rhs->dtype == NDARRAY_INT8) {
+-            INPLACE_LOOP(lhs, uint16_t, int8_t, larray, rarray, rstrides, %=);
+-        } else if(rhs->dtype == NDARRAY_UINT16) {
+-            INPLACE_LOOP(lhs, uint16_t, uint16_t, larray, rarray, rstrides, %=);
+-        } else {
+-            INPLACE_LOOP(lhs, uint16_t, int16_t, larray, rarray, rstrides, %=);
+-        }
+-    } else if(lhs->dtype == NDARRAY_INT16) {
+-        if(rhs->dtype == NDARRAY_UINT8) {
+-            INPLACE_LOOP(lhs, int16_t, uint8_t, larray, rarray, rstrides, %=);
+-        } else if(rhs->dtype == NDARRAY_INT8) {
+-            INPLACE_LOOP(lhs, int16_t, int8_t, larray, rarray, rstrides, %=);
+-        } else if(rhs->dtype == NDARRAY_UINT16) {
+-            INPLACE_LOOP(lhs, int16_t, uint16_t, larray, rarray, rstrides, %=);
+-        } else {
+-            INPLACE_LOOP(lhs, int16_t, int16_t, larray, rarray, rstrides, %=);
++    mp_float_t (*get_lhs)(void *) = ndarray_get_float_function(lhs->dtype);
++    mp_float_t (*get_rhs)(void *) = ndarray_get_float_function(rhs->dtype);
++    void (*set_lhs)(void *, mp_float_t ) = ndarray_set_float_function(lhs->dtype);
++
++    for(size_t i = 0; i < lhs->len; i++) {
++        uint8_t *larray = (uint8_t *)lhs->array;
++        uint8_t *rarray = (uint8_t *)rhs->array;
++        size_t rest = i;
++        for(uint8_t j = ULAB_MAX_DIMS; j > ULAB_MAX_DIMS - lhs->ndim; j--) {
++            size_t index = rest % lhs->shape[j - 1];
++            rest /= lhs->shape[j - 1];
++            larray += (int32_t)index * lhs->strides[j - 1];
++            rarray += (int32_t)index * rstrides[j - 1];
+         }
++        set_lhs(larray, ndarray_modulo(get_lhs(larray), get_rhs(rarray), lhs->dtype));
+     }
+     return MP_OBJ_FROM_PTR(lhs);
+ }
+--- a/ndarray_operators.h
++++ b/ndarray_operators.h
+@@ -514,176 +514,3 @@
+ } while(0)
+ 
+ #endif /* ULAB_MAX_DIMS == 4 */
+-
+-#define MODULO_FLOAT1(results, array, type_left, type_right, larray, lstrides, rarray, rstrides)\
+-({\
+-    size_t l = 0;\
+-    do {\
+-        *(array)++ = MICROPY_FLOAT_C_FUN(fmod)(*((type_left *)(larray)), *((type_right *)(rarray)));\
+-        (larray) += (lstrides)[ULAB_MAX_DIMS - 1];\
+-        (rarray) += (rstrides)[ULAB_MAX_DIMS - 1];\
+-        l++;\
+-    } while(l < (results)->shape[ULAB_MAX_DIMS - 1]);\
+-})
+-
+-#if ULAB_MAX_DIMS == 1
+-#define MODULO_FLOAT_LOOP(results, type_out, type_left, type_right, larray, lstrides, rarray, rstrides) do {\
+-    type_out *array = (type_out *)(results)->array;\
+-    MODULO_FLOAT1((results), (array), type_left, type_right, (larray), (lstrides), (rarray), (rstrides));\
+-} while(0)
+-#endif /* ULAB_MAX_DIMS == 1 */
+-
+-#if ULAB_MAX_DIMS == 2
+-#define MODULO_FLOAT_LOOP(results, type_out, type_left, type_right, larray, lstrides, rarray, rstrides) do {\
+-    type_out *array = (type_out *)(results)->array;\
+-    size_t l = 0;\
+-    do {\
+-        MODULO_FLOAT1((results), (array), type_left, type_right, (larray), (lstrides), (rarray), (rstrides));\
+-        (larray) -= (lstrides)[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-        (larray) += (lstrides)[ULAB_MAX_DIMS - 2];\
+-        (rarray) -= (rstrides)[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-        (rarray) += (rstrides)[ULAB_MAX_DIMS - 2];\
+-        l++;\
+-    } while(l < (results)->shape[ULAB_MAX_DIMS - 2]);\
+-} while(0)
+-#endif /* ULAB_MAX_DIMS == 2 */
+-
+-#if ULAB_MAX_DIMS == 3
+-#define MODULO_FLOAT_LOOP(results, type_out, type_left, type_right, larray, lstrides, rarray, rstrides) do {\
+-    type_out *array = (type_out *)(results)->array;\
+-    size_t k = 0;\
+-    do {\
+-        size_t l = 0;\
+-        do {\
+-            MODULO_FLOAT1((results), (array), type_left, type_right, (larray), (lstrides), (rarray), (rstrides));\
+-            (larray) -= (lstrides)[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-            (larray) += (lstrides)[ULAB_MAX_DIMS - 2];\
+-            (rarray) -= (rstrides)[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-            (rarray) += (rstrides)[ULAB_MAX_DIMS - 2];\
+-            l++;\
+-        } while(l < (results)->shape[ULAB_MAX_DIMS - 2]);\
+-        (larray) -= (lstrides)[ULAB_MAX_DIMS - 2] * (results)->shape[ULAB_MAX_DIMS - 2];\
+-        (larray) += (lstrides)[ULAB_MAX_DIMS - 3];\
+-        (rarray) -= (rstrides)[ULAB_MAX_DIMS - 2] * (results)->shape[ULAB_MAX_DIMS - 2];\
+-        (rarray) += (rstrides)[ULAB_MAX_DIMS - 3];\
+-        k++;\
+-    } while(k < (results)->shape[ULAB_MAX_DIMS - 3]);\
+-} while(0)
+-#endif /* ULAB_MAX_DIMS == 3 */
+-
+-#if ULAB_MAX_DIMS == 4
+-#define MODULO_FLOAT_LOOP(results, type_out, type_left, type_right, larray, lstrides, rarray, rstrides) do {\
+-    type_out *array = (type_out *)(results)->array;\
+-    size_t j = 0;\
+-    do {\
+-        size_t k = 0;\
+-        do {\
+-            size_t l = 0;\
+-            do {\
+-                MODULO_FLOAT1((results), (array), type_left, type_right, (larray), (lstrides), (rarray), (rstrides));\
+-                (larray) -= (lstrides)[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-                (larray) += (lstrides)[ULAB_MAX_DIMS - 2];\
+-                (rarray) -= (rstrides)[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-                (rarray) += (rstrides)[ULAB_MAX_DIMS - 2];\
+-                l++;\
+-            } while(l < (results)->shape[ULAB_MAX_DIMS - 2]);\
+-            (larray) -= (lstrides)[ULAB_MAX_DIMS - 2] * (results)->shape[ULAB_MAX_DIMS - 2];\
+-            (larray) += (lstrides)[ULAB_MAX_DIMS - 3];\
+-            (rarray) -= (rstrides)[ULAB_MAX_DIMS - 2] * (results)->shape[ULAB_MAX_DIMS - 2];\
+-            (rarray) += (rstrides)[ULAB_MAX_DIMS - 3];\
+-            k++;\
+-        } while(k < (results)->shape[ULAB_MAX_DIMS - 3]);\
+-            (larray) -= (lstrides)[ULAB_MAX_DIMS - 3] * (results)->shape[ULAB_MAX_DIMS - 3];\
+-            (larray) += (lstrides)[ULAB_MAX_DIMS - 4];\
+-            (rarray) -= (rstrides)[ULAB_MAX_DIMS - 3] * (results)->shape[ULAB_MAX_DIMS - 3];\
+-            (rarray) += (rstrides)[ULAB_MAX_DIMS - 4];\
+-        j++;\
+-    } while(j < (results)->shape[ULAB_MAX_DIMS - 4]);\
+-} while(0)
+-#endif /* ULAB_MAX_DIMS == 4 */
+-
+-
+-#define INPLACE_MODULO_FLOAT1(results, type_right, larray, rarray, rstrides)\
+-({\
+-    size_t l = 0;\
+-    do {\
+-        *((mp_float_t *)larray) = MICROPY_FLOAT_C_FUN(fmod)(*((mp_float_t *)(larray)), *((type_right *)(rarray)));\
+-        (larray) += (results)->strides[ULAB_MAX_DIMS - 1];\
+-        (rarray) += (rstrides)[ULAB_MAX_DIMS - 1];\
+-        l++;\
+-    } while(l < (results)->shape[ULAB_MAX_DIMS - 1]);\
+-})
+-
+-
+-#if ULAB_MAX_DIMS == 1
+-#define INPLACE_MODULO_FLOAT_LOOP(results, type_right, larray, rarray, rstrides) do {\
+-    INPLACE_MODULO_FLOAT1((results), type_right, (larray), (rarray), (rstrides));\
+-} while(0)
+-#endif /* ULAB_MAX_DIMS == 1 */
+-
+-
+-#if ULAB_MAX_DIMS == 2
+-#define INPLACE_MODULO_FLOAT_LOOP(results, type_right, larray, rarray, rstrides) do {\
+-    size_t l = 0;\
+-    do {\
+-        INPLACE_MODULO_FLOAT1((results), type_right, (larray), (rarray), (rstrides));\
+-        (larray) -= (results)->strides[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-        (larray) += (results)->strides[ULAB_MAX_DIMS - 2];\
+-        (rarray) -= (rstrides)[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-        (rarray) += (rstrides)[ULAB_MAX_DIMS - 2];\
+-        l++;\
+-    } while(l < (results)->shape[ULAB_MAX_DIMS - 2]);\
+-} while(0)
+-#endif /* ULAB_MAX_DIMS == 2 */
+-
+-#if ULAB_MAX_DIMS == 3
+-#define INPLACE_MODULO_FLOAT_LOOP(results, type_right, larray, rarray, rstrides) do {\
+-    size_t k = 0;\
+-    do {\
+-        size_t l = 0;\
+-        do {\
+-            INPLACE_MODULO_FLOAT1((results), type_right, (larray), (rarray), (rstrides));\
+-            (larray) -= (results)->strides[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-            (larray) += (results)->strides[ULAB_MAX_DIMS - 2];\
+-            (rarray) -= (rstrides)[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-            (rarray) += (rstrides)[ULAB_MAX_DIMS - 2];\
+-            l++;\
+-        } while(l < (results)->shape[ULAB_MAX_DIMS - 2]);\
+-        (larray) -= (results)->strides[ULAB_MAX_DIMS - 2] * (results)->shape[ULAB_MAX_DIMS - 2];\
+-        (larray) += (results)->strides[ULAB_MAX_DIMS - 3];\
+-        (rarray) -= (rstrides)[ULAB_MAX_DIMS - 2] * (results)->shape[ULAB_MAX_DIMS - 2];\
+-        (rarray) += (rstrides)[ULAB_MAX_DIMS - 3];\
+-        k++;\
+-    } while(k < (results)->shape[ULAB_MAX_DIMS - 3]);\
+-} while(0)
+-#endif /* ULAB_MAX_DIMS == 3 */
+-
+-#if ULAB_MAX_DIMS == 4
+-#define INPLACE_MODULO_FLOAT_LOOP(results, type_right, larray, rarray, rstrides) do {\
+-    size_t j = 0;\
+-    do {\
+-        size_t k = 0;\
+-        do {\
+-            size_t l = 0;\
+-            do {\
+-                INPLACE_MODULO_FLOAT1((results), type_right, (larray), (rarray), (rstrides));\
+-                (larray) -= (results)->strides[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-                (larray) += (results)->strides[ULAB_MAX_DIMS - 2];\
+-                (rarray) -= (rstrides)[ULAB_MAX_DIMS - 1] * (results)->shape[ULAB_MAX_DIMS - 1];\
+-                (rarray) += (rstrides)[ULAB_MAX_DIMS - 2];\
+-                l++;\
+-            } while(l < (results)->shape[ULAB_MAX_DIMS - 2]);\
+-            (larray) -= (results)->strides[ULAB_MAX_DIMS - 2] * (results)->shape[ULAB_MAX_DIMS - 2];\
+-            (larray) += (results)->strides[ULAB_MAX_DIMS - 3];\
+-            (rarray) -= (rstrides)[ULAB_MAX_DIMS - 2] * (results)->shape[ULAB_MAX_DIMS - 2];\
+-            (rarray) += (rstrides)[ULAB_MAX_DIMS - 3];\
+-            k++;\
+-        } while(k < (results)->shape[ULAB_MAX_DIMS - 3]);\
+-            (larray) -= (results)->strides[ULAB_MAX_DIMS - 3] * (results)->shape[ULAB_MAX_DIMS - 3];\
+-            (larray) += (results)->strides[ULAB_MAX_DIMS - 4];\
+-            (rarray) -= (rstrides)[ULAB_MAX_DIMS - 3] * (results)->shape[ULAB_MAX_DIMS - 3];\
+-            (rarray) += (rstrides)[ULAB_MAX_DIMS - 4];\
+-        j++;\
+-    } while(j < (results)->shape[ULAB_MAX_DIMS - 4]);\
+-} while(0)
+-#endif /* ULAB_MAX_DIMS == 4 */
+\ No newline at end of file

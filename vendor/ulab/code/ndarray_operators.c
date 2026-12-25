@@ -37,6 +37,34 @@
     uint16 + int16 => float
 */
 
+#if NDARRAY_BINARY_USES_FUN_POINTER
+// Same dtype on both sides: a typed loop, so the common cases stay fast.
+#define SAME_DTYPE_COMPARE(OPERATOR)\
+    if(lhs->dtype == NDARRAY_UINT8) {\
+        EQUALITY_LOOP(results, array, uint8_t, uint8_t, larray, lstrides, rarray, rstrides, OPERATOR);\
+    } else if(lhs->dtype == NDARRAY_INT8) {\
+        EQUALITY_LOOP(results, array, int8_t, int8_t, larray, lstrides, rarray, rstrides, OPERATOR);\
+    } else if(lhs->dtype == NDARRAY_UINT16) {\
+        EQUALITY_LOOP(results, array, uint16_t, uint16_t, larray, lstrides, rarray, rstrides, OPERATOR);\
+    } else if(lhs->dtype == NDARRAY_INT16) {\
+        EQUALITY_LOOP(results, array, int16_t, int16_t, larray, lstrides, rarray, rstrides, OPERATOR);\
+    } else {\
+        EQUALITY_LOOP(results, array, mp_float_t, mp_float_t, larray, lstrides, rarray, rstrides, OPERATOR);\
+    }
+
+// Mixed dtypes: every integer dtype converts to mp_float_t exactly, so the result doesn't change.
+// Note that lvalue and rvalue are local variables in FUNC_POINTER_LOOP
+#define COMPARE(OPERATOR)\
+    if(lhs->dtype == rhs->dtype) {\
+        SAME_DTYPE_COMPARE(OPERATOR)\
+    } else {\
+        mp_float_t (*get_lhs)(void *) = ndarray_get_float_function(lhs->dtype);\
+        mp_float_t (*get_rhs)(void *) = ndarray_get_float_function(rhs->dtype);\
+        void (*set_result)(void *, mp_float_t ) = ndarray_set_float_function(NDARRAY_UINT8);\
+        FUNC_POINTER_LOOP(results, array, get_lhs, get_rhs, larray, lstrides, rarray, rstrides, lvalue OPERATOR rvalue);\
+    }
+#endif /* NDARRAY_BINARY_USES_FUN_POINTER */
+
 #if NDARRAY_HAS_BINARY_OP_EQUAL | NDARRAY_HAS_BINARY_OP_NOT_EQUAL
 mp_obj_t ndarray_binary_equality(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
                                             uint8_t ndim, size_t *shape,  int32_t *lstrides, int32_t *rstrides, mp_binary_op_t op) {
@@ -53,6 +81,18 @@ mp_obj_t ndarray_binary_equality(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
     uint8_t *larray = (uint8_t *)lhs->array;
     uint8_t *rarray = (uint8_t *)rhs->array;
 
+    #if NDARRAY_BINARY_USES_FUN_POINTER
+    #if NDARRAY_HAS_BINARY_OP_EQUAL
+    if(op == MP_BINARY_OP_EQUAL) {
+        COMPARE(==)
+    }
+    #endif
+    #if NDARRAY_HAS_BINARY_OP_NOT_EQUAL
+    if(op == MP_BINARY_OP_NOT_EQUAL) {
+        COMPARE(!=)
+    }
+    #endif
+    #else
     #if NDARRAY_HAS_BINARY_OP_EQUAL
     if(op == MP_BINARY_OP_EQUAL) {
         if(lhs->dtype == NDARRAY_UINT8) {
@@ -160,6 +200,7 @@ mp_obj_t ndarray_binary_equality(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
         }
     }
     #endif /* NDARRAY_HAS_BINARY_OP_NOT_EQUAL */
+    #endif /* NDARRAY_BINARY_USES_FUN_POINTER */
 
     return MP_OBJ_FROM_PTR(results);
 }
@@ -179,44 +220,37 @@ mp_obj_t ndarray_binary_add(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
     uint8_t *larray = (uint8_t *)lhs->array;
     uint8_t *rarray = (uint8_t *)rhs->array;
 
-    if(lhs->dtype == NDARRAY_UINT8) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT8);
+    if((lhs->dtype == rhs->dtype) && (lhs->dtype != NDARRAY_FLOAT)) {
+        // the low bits of the result don't depend on the signedness of the operands
+        results = ndarray_new_dense_ndarray(ndim, shape, lhs->dtype);
+        if(lhs->itemsize == 1) {
             BINARY_LOOP(results, uint8_t, uint8_t, uint8_t, larray, lstrides, rarray, rstrides, +);
-        } else if(rhs->dtype == NDARRAY_INT8) {
+        } else {
+            BINARY_LOOP(results, int16_t, int16_t, int16_t, larray, lstrides, rarray, rstrides, +);
+        }
+    } else if(lhs->dtype == NDARRAY_UINT8) {
+        if(rhs->dtype == NDARRAY_INT8) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
             BINARY_LOOP(results, int16_t, uint8_t, int8_t, larray, lstrides, rarray, rstrides, +);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
-            BINARY_LOOP(results, uint16_t, uint8_t, uint16_t, larray, lstrides, rarray, rstrides, +);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, uint8_t, int16_t, larray, lstrides, rarray, rstrides, +);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, uint8_t, mp_float_t, larray, lstrides, rarray, rstrides, +);
+        } else {
+            results = ndarray_new_dense_ndarray(ndim, shape, rhs->dtype);
+            BINARY_LOOP(results, int16_t, uint8_t, int16_t, larray, lstrides, rarray, rstrides, +);
         }
     } else if(lhs->dtype == NDARRAY_INT8) {
-        if(rhs->dtype == NDARRAY_INT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT8);
-            BINARY_LOOP(results, int8_t, int8_t, int8_t, larray, lstrides, rarray, rstrides, +);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int8_t, uint16_t, larray, lstrides, rarray, rstrides, +);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int8_t, int16_t, larray, lstrides, rarray, rstrides, +);
+        if(rhs->dtype == NDARRAY_UINT8) {
+            return ndarray_binary_op(MP_BINARY_OP_ADD, MP_OBJ_FROM_PTR(rhs), MP_OBJ_FROM_PTR(lhs));
         } else if(rhs->dtype == NDARRAY_FLOAT) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, int8_t, mp_float_t, larray, lstrides, rarray, rstrides, +);
         } else {
-            return ndarray_binary_op(MP_BINARY_OP_ADD, MP_OBJ_FROM_PTR(rhs), MP_OBJ_FROM_PTR(lhs));
+            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
+            BINARY_LOOP(results, int16_t, int8_t, int16_t, larray, lstrides, rarray, rstrides, +);
         }
     } else if(lhs->dtype == NDARRAY_UINT16) {
-        if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
-            BINARY_LOOP(results, uint16_t, uint16_t, uint16_t, larray, lstrides, rarray, rstrides, +);
-        } else if(rhs->dtype == NDARRAY_INT16) {
+        if(rhs->dtype == NDARRAY_INT16) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, uint16_t, int16_t, larray, lstrides, rarray, rstrides, +);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
@@ -226,10 +260,7 @@ mp_obj_t ndarray_binary_add(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
             return ndarray_binary_op(MP_BINARY_OP_ADD, MP_OBJ_FROM_PTR(rhs), MP_OBJ_FROM_PTR(lhs));
         }
     } else if(lhs->dtype == NDARRAY_INT16) {
-        if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int16_t, int16_t, larray, lstrides, rarray, rstrides, +);
-        } else if(rhs->dtype == NDARRAY_FLOAT) {
+        if(rhs->dtype == NDARRAY_FLOAT) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, int16_t, mp_float_t, larray, lstrides, rarray, rstrides, +);
         } else {
@@ -248,100 +279,43 @@ mp_obj_t ndarray_binary_add(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
 }
 #endif /* NDARRAY_HAS_BINARY_OP_ADD */
 
+#if NDARRAY_HAS_BINARY_OP_MODULO || NDARRAY_HAS_INPLACE_MODULO
+// the result has the sign of the divisor, as in python; integers are exact in mp_float_t
+static mp_float_t ndarray_modulo(mp_float_t lvalue, mp_float_t rvalue, uint8_t dtype) {
+    if((rvalue == 0) && (dtype != NDARRAY_FLOAT)) {
+        return 0;
+    }
+    mp_float_t result = MICROPY_FLOAT_C_FUN(fmod)(lvalue, rvalue);
+    if((result != 0) && ((result < 0) != (rvalue < 0))) {
+        result += rvalue;
+    }
+    return result;
+}
+#endif
+
 #if NDARRAY_HAS_BINARY_OP_MODULO
 mp_obj_t ndarray_binary_modulo(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
                                         uint8_t ndim, size_t *shape, int32_t *lstrides, int32_t *rstrides) {
 
-    ndarray_obj_t *results = NULL;
+    uint8_t dtype = NDARRAY_INT16;
+    if((lhs->dtype == NDARRAY_FLOAT) || (rhs->dtype == NDARRAY_FLOAT)
+        || ((lhs->dtype == NDARRAY_UINT16) && ((rhs->dtype == NDARRAY_INT8) || (rhs->dtype == NDARRAY_INT16)))
+        || ((lhs->dtype == NDARRAY_INT16) && (rhs->dtype == NDARRAY_UINT16))) {
+        dtype = NDARRAY_FLOAT;
+    } else if((lhs->dtype == NDARRAY_UINT16) || (rhs->dtype == NDARRAY_UINT16)) {
+        dtype = NDARRAY_UINT16;
+    } else if(lhs->dtype == rhs->dtype) {
+        dtype = lhs->dtype;
+    }
+    ndarray_obj_t *results = ndarray_new_dense_ndarray(ndim, shape, dtype);
+    uint8_t *array = (uint8_t *)results->array;
     uint8_t *larray = (uint8_t *)lhs->array;
     uint8_t *rarray = (uint8_t *)rhs->array;
 
-    if(lhs->dtype == NDARRAY_UINT8) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT8);
-            BINARY_LOOP(results, uint8_t, uint8_t, uint8_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, uint8_t, int8_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
-            BINARY_LOOP(results, uint16_t, uint8_t, uint16_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, uint8_t, int16_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_FLOAT) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            MODULO_FLOAT_LOOP(results, mp_float_t, uint8_t, mp_float_t, larray, lstrides, rarray, rstrides);
-        }
-    } else if(lhs->dtype == NDARRAY_INT8) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int8_t, uint8_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT8);
-            BINARY_LOOP(results, int8_t, int8_t, int8_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int8_t, int16_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int8_t, int16_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_FLOAT) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            MODULO_FLOAT_LOOP(results, mp_float_t, int8_t, mp_float_t, larray, lstrides, rarray, rstrides);
-        }
-    } else if(lhs->dtype == NDARRAY_UINT16) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
-            BINARY_LOOP(results, uint16_t, uint16_t, uint8_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            BINARY_LOOP(results, mp_float_t, uint16_t, int8_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
-            BINARY_LOOP(results, uint16_t, uint16_t, uint16_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            BINARY_LOOP(results, mp_float_t, uint16_t, int16_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_FLOAT) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            MODULO_FLOAT_LOOP(results, mp_float_t, uint16_t, mp_float_t, larray, lstrides, rarray, rstrides);
-        }
-    } else if(lhs->dtype == NDARRAY_INT16) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int16_t, uint8_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int16_t, int8_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            BINARY_LOOP(results, mp_float_t, int16_t, uint16_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int16_t, int16_t, larray, lstrides, rarray, rstrides, %);
-        } else if(rhs->dtype == NDARRAY_FLOAT) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            MODULO_FLOAT_LOOP(results, mp_float_t, int16_t, mp_float_t, larray, lstrides, rarray, rstrides);
-        }
-    } else if(lhs->dtype == NDARRAY_FLOAT) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            MODULO_FLOAT_LOOP(results, mp_float_t, mp_float_t, uint8_t, larray, lstrides, rarray, rstrides);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            MODULO_FLOAT_LOOP(results, mp_float_t, mp_float_t, int8_t, larray, lstrides, rarray, rstrides);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            MODULO_FLOAT_LOOP(results, mp_float_t, mp_float_t, uint16_t, larray, lstrides, rarray, rstrides);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            MODULO_FLOAT_LOOP(results, mp_float_t, mp_float_t, int16_t, larray, lstrides, rarray, rstrides);
-        } else if(rhs->dtype == NDARRAY_FLOAT) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            MODULO_FLOAT_LOOP(results, mp_float_t, mp_float_t, mp_float_t, larray, lstrides, rarray, rstrides);
-        }
-    }
+    mp_float_t (*get_lhs)(void *) = ndarray_get_float_function(lhs->dtype);
+    mp_float_t (*get_rhs)(void *) = ndarray_get_float_function(rhs->dtype);
+    void (*set_result)(void *, mp_float_t ) = ndarray_set_float_function(dtype);
+    FUNC_POINTER_LOOP(results, array, get_lhs, get_rhs, larray, lstrides, rarray, rstrides, ndarray_modulo(lvalue, rvalue, dtype));
 
     return MP_OBJ_FROM_PTR(results);
 }
@@ -361,44 +335,37 @@ mp_obj_t ndarray_binary_multiply(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
     uint8_t *larray = (uint8_t *)lhs->array;
     uint8_t *rarray = (uint8_t *)rhs->array;
 
-    if(lhs->dtype == NDARRAY_UINT8) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT8);
+    if((lhs->dtype == rhs->dtype) && (lhs->dtype != NDARRAY_FLOAT)) {
+        // the low bits of the result don't depend on the signedness of the operands
+        results = ndarray_new_dense_ndarray(ndim, shape, lhs->dtype);
+        if(lhs->itemsize == 1) {
             BINARY_LOOP(results, uint8_t, uint8_t, uint8_t, larray, lstrides, rarray, rstrides, *);
-        } else if(rhs->dtype == NDARRAY_INT8) {
+        } else {
+            BINARY_LOOP(results, int16_t, int16_t, int16_t, larray, lstrides, rarray, rstrides, *);
+        }
+    } else if(lhs->dtype == NDARRAY_UINT8) {
+        if(rhs->dtype == NDARRAY_INT8) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
             BINARY_LOOP(results, int16_t, uint8_t, int8_t, larray, lstrides, rarray, rstrides, *);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
-            BINARY_LOOP(results, uint16_t, uint8_t, uint16_t, larray, lstrides, rarray, rstrides, *);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, uint8_t, int16_t, larray, lstrides, rarray, rstrides, *);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, uint8_t, mp_float_t, larray, lstrides, rarray, rstrides, *);
+        } else {
+            results = ndarray_new_dense_ndarray(ndim, shape, rhs->dtype);
+            BINARY_LOOP(results, int16_t, uint8_t, int16_t, larray, lstrides, rarray, rstrides, *);
         }
     } else if(lhs->dtype == NDARRAY_INT8) {
-        if(rhs->dtype == NDARRAY_INT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT8);
-            BINARY_LOOP(results, int8_t, int8_t, int8_t, larray, lstrides, rarray, rstrides, *);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int8_t, uint16_t, larray, lstrides, rarray, rstrides, *);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int8_t, int16_t, larray, lstrides, rarray, rstrides, *);
+        if(rhs->dtype == NDARRAY_UINT8) {
+            return ndarray_binary_op(MP_BINARY_OP_MULTIPLY, MP_OBJ_FROM_PTR(rhs), MP_OBJ_FROM_PTR(lhs));
         } else if(rhs->dtype == NDARRAY_FLOAT) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, int8_t, mp_float_t, larray, lstrides, rarray, rstrides, *);
         } else {
-            return ndarray_binary_op(MP_BINARY_OP_MULTIPLY, MP_OBJ_FROM_PTR(rhs), MP_OBJ_FROM_PTR(lhs));
+            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
+            BINARY_LOOP(results, int16_t, int8_t, int16_t, larray, lstrides, rarray, rstrides, *);
         }
     } else if(lhs->dtype == NDARRAY_UINT16) {
-        if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
-            BINARY_LOOP(results, uint16_t, uint16_t, uint16_t, larray, lstrides, rarray, rstrides, *);
-        } else if(rhs->dtype == NDARRAY_INT16) {
+        if(rhs->dtype == NDARRAY_INT16) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, uint16_t, int16_t, larray, lstrides, rarray, rstrides, *);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
@@ -408,10 +375,7 @@ mp_obj_t ndarray_binary_multiply(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
             return ndarray_binary_op(MP_BINARY_OP_MULTIPLY, MP_OBJ_FROM_PTR(rhs), MP_OBJ_FROM_PTR(lhs));
         }
     } else if(lhs->dtype == NDARRAY_INT16) {
-        if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int16_t, int16_t, larray, lstrides, rarray, rstrides, *);
-        } else if(rhs->dtype == NDARRAY_FLOAT) {
+        if(rhs->dtype == NDARRAY_FLOAT) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, int16_t, mp_float_t, larray, lstrides, rarray, rstrides, *);
         } else {
@@ -440,6 +404,18 @@ mp_obj_t ndarray_binary_more(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
     uint8_t *larray = (uint8_t *)lhs->array;
     uint8_t *rarray = (uint8_t *)rhs->array;
 
+    #if NDARRAY_BINARY_USES_FUN_POINTER
+    #if NDARRAY_HAS_BINARY_OP_MORE | NDARRAY_HAS_BINARY_OP_LESS
+    if(op == MP_BINARY_OP_MORE) {
+        COMPARE(>)
+    }
+    #endif
+    #if NDARRAY_HAS_BINARY_OP_MORE_EQUAL | NDARRAY_HAS_BINARY_OP_LESS_EQUAL
+    if(op == MP_BINARY_OP_MORE_EQUAL) {
+        COMPARE(>=)
+    }
+    #endif
+    #else
     #if NDARRAY_HAS_BINARY_OP_MORE | NDARRAY_HAS_BINARY_OP_LESS
     if(op == MP_BINARY_OP_MORE) {
         if(lhs->dtype == NDARRAY_UINT8) {
@@ -488,7 +464,7 @@ mp_obj_t ndarray_binary_more(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
             } else if(rhs->dtype == NDARRAY_INT16) {
                 EQUALITY_LOOP(results, array, int16_t, int16_t, larray, lstrides, rarray, rstrides, >);
             } else if(rhs->dtype == NDARRAY_FLOAT) {
-                EQUALITY_LOOP(results, array, uint16_t, mp_float_t, larray, lstrides, rarray, rstrides, >);
+                EQUALITY_LOOP(results, array, int16_t, mp_float_t, larray, lstrides, rarray, rstrides, >);
             }
         } else if(lhs->dtype == NDARRAY_FLOAT) {
             if(rhs->dtype == NDARRAY_UINT8) {
@@ -553,7 +529,7 @@ mp_obj_t ndarray_binary_more(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
             } else if(rhs->dtype == NDARRAY_INT16) {
                 EQUALITY_LOOP(results, array, int16_t, int16_t, larray, lstrides, rarray, rstrides, >=);
             } else if(rhs->dtype == NDARRAY_FLOAT) {
-                EQUALITY_LOOP(results, array, uint16_t, mp_float_t, larray, lstrides, rarray, rstrides, >=);
+                EQUALITY_LOOP(results, array, int16_t, mp_float_t, larray, lstrides, rarray, rstrides, >=);
             }
         } else if(lhs->dtype == NDARRAY_FLOAT) {
             if(rhs->dtype == NDARRAY_UINT8) {
@@ -570,6 +546,7 @@ mp_obj_t ndarray_binary_more(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
         }
     }
     #endif /* NDARRAY_HAS_BINARY_OP_MORE_EQUAL | NDARRAY_HAS_BINARY_OP_LESS_EQUAL */
+    #endif /* NDARRAY_BINARY_USES_FUN_POINTER */
 
     return MP_OBJ_FROM_PTR(results);
 }
@@ -589,73 +566,35 @@ mp_obj_t ndarray_binary_subtract(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
     uint8_t *larray = (uint8_t *)lhs->array;
     uint8_t *rarray = (uint8_t *)rhs->array;
 
-    if(lhs->dtype == NDARRAY_UINT8) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT8);
+    if((lhs->dtype == rhs->dtype) && (lhs->dtype != NDARRAY_FLOAT)) {
+        // the low bits of the result don't depend on the signedness of the operands
+        results = ndarray_new_dense_ndarray(ndim, shape, lhs->dtype);
+        if(lhs->itemsize == 1) {
             BINARY_LOOP(results, uint8_t, uint8_t, uint8_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_INT8) {
+        } else {
+            BINARY_LOOP(results, int16_t, int16_t, int16_t, larray, lstrides, rarray, rstrides, -);
+        }
+    } else if(lhs->dtype == NDARRAY_UINT8) {
+        if(rhs->dtype == NDARRAY_INT8) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
             BINARY_LOOP(results, int16_t, uint8_t, int8_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
-            BINARY_LOOP(results, uint16_t, uint8_t, uint16_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, uint8_t, int16_t, larray, lstrides, rarray, rstrides, -);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, uint8_t, mp_float_t, larray, lstrides, rarray, rstrides, -);
+        } else {
+            results = ndarray_new_dense_ndarray(ndim, shape, rhs->dtype);
+            BINARY_LOOP(results, int16_t, uint8_t, int16_t, larray, lstrides, rarray, rstrides, -);
         }
     } else if(lhs->dtype == NDARRAY_INT8) {
         if(rhs->dtype == NDARRAY_UINT8) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
             BINARY_LOOP(results, int16_t, int8_t, uint8_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT8);
-            BINARY_LOOP(results, int8_t, int8_t, int8_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int8_t, uint16_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int8_t, int16_t, larray, lstrides, rarray, rstrides, -);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, int8_t, mp_float_t, larray, lstrides, rarray, rstrides, -);
-        }
-    } else if(lhs->dtype == NDARRAY_UINT16) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
-            BINARY_LOOP(results, uint16_t, uint16_t, uint8_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
-            BINARY_LOOP(results, uint16_t, uint16_t, int8_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_UINT16);
-            BINARY_LOOP(results, uint16_t, uint16_t, uint16_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            BINARY_LOOP(results, mp_float_t, uint16_t, int16_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_FLOAT) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            BINARY_LOOP(results, mp_float_t, uint16_t, mp_float_t, larray, lstrides, rarray, rstrides, -);
-        }
-    } else if(lhs->dtype == NDARRAY_INT16) {
-        if(rhs->dtype == NDARRAY_UINT8) {
+        } else {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int16_t, uint8_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int16_t, int8_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            BINARY_LOOP(results, mp_float_t, int16_t, uint16_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_INT16);
-            BINARY_LOOP(results, int16_t, int16_t, int16_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_FLOAT) {
-            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            BINARY_LOOP(results, mp_float_t, uint16_t, mp_float_t, larray, lstrides, rarray, rstrides, -);
+            BINARY_LOOP(results, int16_t, int8_t, int16_t, larray, lstrides, rarray, rstrides, -);
         }
     } else if(lhs->dtype == NDARRAY_FLOAT) {
         if(rhs->dtype == NDARRAY_UINT8) {
@@ -670,9 +609,32 @@ mp_obj_t ndarray_binary_subtract(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
         } else if(rhs->dtype == NDARRAY_INT16) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, mp_float_t, int16_t, larray, lstrides, rarray, rstrides, -);
-        } else if(rhs->dtype == NDARRAY_FLOAT) {
+        } else {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
             BINARY_LOOP(results, mp_float_t, mp_float_t, mp_float_t, larray, lstrides, rarray, rstrides, -);
+        }
+    } else if(rhs->dtype == NDARRAY_UINT8) {
+        // lhs is uint16 or int16
+        results = ndarray_new_dense_ndarray(ndim, shape, lhs->dtype);
+        BINARY_LOOP(results, int16_t, int16_t, uint8_t, larray, lstrides, rarray, rstrides, -);
+    } else if(rhs->dtype == NDARRAY_INT8) {
+        results = ndarray_new_dense_ndarray(ndim, shape, lhs->dtype);
+        BINARY_LOOP(results, int16_t, int16_t, int8_t, larray, lstrides, rarray, rstrides, -);
+    } else if(lhs->dtype == NDARRAY_UINT16) {
+        if(rhs->dtype == NDARRAY_INT16) {
+            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+            BINARY_LOOP(results, mp_float_t, uint16_t, int16_t, larray, lstrides, rarray, rstrides, -);
+        } else {
+            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+            BINARY_LOOP(results, mp_float_t, uint16_t, mp_float_t, larray, lstrides, rarray, rstrides, -);
+        }
+    } else {
+        if(rhs->dtype == NDARRAY_UINT16) {
+            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+            BINARY_LOOP(results, mp_float_t, int16_t, uint16_t, larray, lstrides, rarray, rstrides, -);
+        } else {
+            results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
+            BINARY_LOOP(results, mp_float_t, int16_t, mp_float_t, larray, lstrides, rarray, rstrides, -);
         }
     }
 
@@ -707,49 +669,49 @@ mp_obj_t ndarray_binary_true_divide(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
     #else
     if(lhs->dtype == NDARRAY_UINT8) {
         if(rhs->dtype == NDARRAY_UINT8) {
-            BINARY_LOOP(results, mp_float_t, uint8_t, uint8_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, uint8_t, uint8_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_INT8) {
-            BINARY_LOOP(results, mp_float_t, uint8_t, int8_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, uint8_t, int8_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_UINT16) {
-            BINARY_LOOP(results, mp_float_t, uint8_t, uint16_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, uint8_t, uint16_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_INT16) {
-            BINARY_LOOP(results, mp_float_t, uint8_t, int16_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, uint8_t, int16_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
             BINARY_LOOP(results, mp_float_t, uint8_t, mp_float_t, larray, lstrides, rarray, rstrides, /);
         }
     } else if(lhs->dtype == NDARRAY_INT8) {
         if(rhs->dtype == NDARRAY_UINT8) {
-            BINARY_LOOP(results, mp_float_t, int8_t, uint8_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, int8_t, uint8_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_INT8) {
-            BINARY_LOOP(results, mp_float_t, int8_t, int8_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, int8_t, int8_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_UINT16) {
-            BINARY_LOOP(results, mp_float_t, int8_t, uint16_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, int8_t, uint16_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_INT16) {
-            BINARY_LOOP(results, mp_float_t, int8_t, int16_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, int8_t, int16_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
             BINARY_LOOP(results, mp_float_t, int8_t, mp_float_t, larray, lstrides, rarray, rstrides, /);
         }
     } else if(lhs->dtype == NDARRAY_UINT16) {
         if(rhs->dtype == NDARRAY_UINT8) {
-            BINARY_LOOP(results, mp_float_t, uint16_t, uint8_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, uint16_t, uint8_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_INT8) {
-            BINARY_LOOP(results, mp_float_t, uint16_t, int8_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, uint16_t, int8_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_UINT16) {
-            BINARY_LOOP(results, mp_float_t, uint16_t, uint16_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, uint16_t, uint16_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_INT16) {
-            BINARY_LOOP(results, mp_float_t, uint16_t, int16_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, uint16_t, int16_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
             BINARY_LOOP(results, mp_float_t, uint16_t, mp_float_t, larray, lstrides, rarray, rstrides, /);
         }
     } else if(lhs->dtype == NDARRAY_INT16) {
         if(rhs->dtype == NDARRAY_UINT8) {
-            BINARY_LOOP(results, mp_float_t, int16_t, uint8_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, int16_t, uint8_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_INT8) {
-            BINARY_LOOP(results, mp_float_t, int16_t, int8_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, int16_t, int8_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_UINT16) {
-            BINARY_LOOP(results, mp_float_t, int16_t, uint16_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, int16_t, uint16_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_INT16) {
-            BINARY_LOOP(results, mp_float_t, int16_t, int16_t, larray, lstrides, rarray, rstrides, /);
+            INTEGER_TRUE_DIVIDE_LOOP(results, int16_t, int16_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
             BINARY_LOOP(results, mp_float_t, int16_t, mp_float_t, larray, lstrides, rarray, rstrides, /);
         }
@@ -846,7 +808,7 @@ mp_obj_t ndarray_binary_floor_divide(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
             FLOOR_DIVIDE_LOOP(results, int16_t, int16_t, int16_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
             results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
-            FLOOR_DIVIDE_LOOP_FLOAT(results, mp_float_t, uint16_t, mp_float_t, larray, lstrides, rarray, rstrides);
+            FLOOR_DIVIDE_LOOP_FLOAT(results, mp_float_t, int16_t, mp_float_t, larray, lstrides, rarray, rstrides);
         }
     } else if(lhs->dtype == NDARRAY_FLOAT) {
         results = ndarray_new_dense_ndarray(ndim, shape, NDARRAY_FLOAT);
@@ -935,7 +897,7 @@ mp_obj_t ndarray_binary_power(ndarray_obj_t *lhs, ndarray_obj_t *rhs,
         } else if(rhs->dtype == NDARRAY_INT16) {
             POWER_LOOP(results, mp_float_t, int16_t, int16_t, larray, lstrides, rarray, rstrides);
         } else if(rhs->dtype == NDARRAY_FLOAT) {
-            POWER_LOOP(results, mp_float_t, uint16_t, mp_float_t, larray, lstrides, rarray, rstrides);
+            POWER_LOOP(results, mp_float_t, int16_t, mp_float_t, larray, lstrides, rarray, rstrides);
         }
     } else if(lhs->dtype == NDARRAY_FLOAT) {
         if(rhs->dtype == NDARRAY_UINT8) {
@@ -1179,61 +1141,21 @@ mp_obj_t ndarray_inplace_modulo(ndarray_obj_t *lhs, ndarray_obj_t *rhs, int32_t 
     if((lhs->dtype != NDARRAY_FLOAT) && (rhs->dtype == NDARRAY_FLOAT)) {
         mp_raise_TypeError(MP_ERROR_TEXT("cannot cast output with casting rule"));
     }
-    uint8_t *larray = (uint8_t *)lhs->array;
-    uint8_t *rarray = (uint8_t *)rhs->array;
-    if(lhs->dtype == NDARRAY_FLOAT) {
-        // Float lhs: use fmod since C does not support %= for floating-point types.
-        if(rhs->dtype == NDARRAY_UINT8) {
-            INLINE_MODULO_FLOAT_LOOP(lhs, uint8_t, larray, rarray, rstrides);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            INLINE_MODULO_FLOAT_LOOP(lhs, int8_t, larray, rarray, rstrides);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            INLINE_MODULO_FLOAT_LOOP(lhs, uint16_t, larray, rarray, rstrides);
-        } else if(rhs->dtype == NDARRAY_INT16) {
-            INLINE_MODULO_FLOAT_LOOP(lhs, int16_t, larray, rarray, rstrides);
-        } else {
-            INLINE_MODULO_FLOAT_LOOP(lhs, mp_float_t, larray, rarray, rstrides);
+    mp_float_t (*get_lhs)(void *) = ndarray_get_float_function(lhs->dtype);
+    mp_float_t (*get_rhs)(void *) = ndarray_get_float_function(rhs->dtype);
+    void (*set_lhs)(void *, mp_float_t ) = ndarray_set_float_function(lhs->dtype);
+
+    for(size_t i = 0; i < lhs->len; i++) {
+        uint8_t *larray = (uint8_t *)lhs->array;
+        uint8_t *rarray = (uint8_t *)rhs->array;
+        size_t rest = i;
+        for(uint8_t j = ULAB_MAX_DIMS; j > ULAB_MAX_DIMS - lhs->ndim; j--) {
+            size_t index = rest % lhs->shape[j - 1];
+            rest /= lhs->shape[j - 1];
+            larray += (int32_t)index * lhs->strides[j - 1];
+            rarray += (int32_t)index * rstrides[j - 1];
         }
-    } else if(lhs->dtype == NDARRAY_UINT8) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            INPLACE_LOOP(lhs, uint8_t, uint8_t, larray, rarray, rstrides, %=);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            INPLACE_LOOP(lhs, uint8_t, int8_t, larray, rarray, rstrides, %=);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            INPLACE_LOOP(lhs, uint8_t, uint16_t, larray, rarray, rstrides, %=);
-        } else {
-            INPLACE_LOOP(lhs, uint8_t, int16_t, larray, rarray, rstrides, %=);
-        }
-    } else if(lhs->dtype == NDARRAY_INT8) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            INPLACE_LOOP(lhs, int8_t, uint8_t, larray, rarray, rstrides, %=);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            INPLACE_LOOP(lhs, int8_t, int8_t, larray, rarray, rstrides, %=);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            INPLACE_LOOP(lhs, int8_t, uint16_t, larray, rarray, rstrides, %=);
-        } else {
-            INPLACE_LOOP(lhs, int8_t, int16_t, larray, rarray, rstrides, %=);
-        }
-    } else if(lhs->dtype == NDARRAY_UINT16) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            INPLACE_LOOP(lhs, uint16_t, uint8_t, larray, rarray, rstrides, %=);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            INPLACE_LOOP(lhs, uint16_t, int8_t, larray, rarray, rstrides, %=);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            INPLACE_LOOP(lhs, uint16_t, uint16_t, larray, rarray, rstrides, %=);
-        } else {
-            INPLACE_LOOP(lhs, uint16_t, int16_t, larray, rarray, rstrides, %=);
-        }
-    } else if(lhs->dtype == NDARRAY_INT16) {
-        if(rhs->dtype == NDARRAY_UINT8) {
-            INPLACE_LOOP(lhs, int16_t, uint8_t, larray, rarray, rstrides, %=);
-        } else if(rhs->dtype == NDARRAY_INT8) {
-            INPLACE_LOOP(lhs, int16_t, int8_t, larray, rarray, rstrides, %=);
-        } else if(rhs->dtype == NDARRAY_UINT16) {
-            INPLACE_LOOP(lhs, int16_t, uint16_t, larray, rarray, rstrides, %=);
-        } else {
-            INPLACE_LOOP(lhs, int16_t, int16_t, larray, rarray, rstrides, %=);
-        }
+        set_lhs(larray, ndarray_modulo(get_lhs(larray), get_rhs(rarray), lhs->dtype));
     }
     return MP_OBJ_FROM_PTR(lhs);
 }
