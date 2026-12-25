@@ -194,7 +194,7 @@ pub struct Ui {
     pub theme: Theme,
     elements: Vec<Element>,
     commands: Vec<Command>,
-    targets: Vec<Rect>,
+    targets: Vec<(Rect, Rect)>,
     modal: Option<core::ops::Range<usize>>,
     pub(crate) modal_id: u32,
     shown_id: u32,
@@ -311,9 +311,16 @@ fn zip(a: Rect, b: Rect, f: impl Fn(i16, i16) -> i16) -> Rect {
     }
 }
 
+const DIGITS: u64 = 1 << Key::Zero as u8
+    | 0b111 << Key::One as u8
+    | 0b111 << Key::Four as u8
+    | 0b111 << Key::Seven as u8;
+
 pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
     let mut ui = Ui {
         entrance: Some(320),
+        // The key that opened the app is no press in it, but a digit typed right after it is.
+        held: librecalc_abi::wait_event(0, 0).unwrap_or(0) & !DIGITS,
         ..Ui::default()
     };
     let mut previous = Vec::new();
@@ -394,7 +401,7 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
             .collect();
         ui.measure(0);
         overlays.iter().for_each(|&overlay| ui.measure(overlay));
-        ui.targets.resize(ui.focusables, Rect::default());
+        ui.targets.resize(ui.focusables, Default::default());
         ui.arrange(0, SCREEN);
 
         let to = if overlays.is_empty() { 0 } else { 256 };
@@ -429,6 +436,9 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
             ui.arrange(overlay, rect);
         }
         ui.elements.clear();
+        if ui.modal.as_ref().is_some_and(|range| range.is_empty()) {
+            ui.focused = None;
+        }
         ui.focus_selector();
 
         let another = core::mem::replace(&mut ui.shown_id, ui.modal_id) != ui.modal_id;
@@ -449,7 +459,11 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
             (None, None) => (ui.focus, 0..ui.targets.len()),
         };
         let targets = &ui.targets[range.clone()];
-        let focus = range.start + navigate(focus.saturating_sub(range.start), targets, ui.keys);
+        let focus = if targets.is_empty() {
+            ui.focus
+        } else {
+            range.start + navigate(focus.saturating_sub(range.start), targets, ui.keys)
+        };
         if Key::Home.is_pressed(ui.keys) && librecalc_abi::pid() != Ok(1) {
             if warn && !warning {
                 ui.exit = Some(0);
@@ -466,8 +480,7 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
                 let pending_focus = ui.pending_focus.take();
                 let focus = pending_focus
                     .map(|(rect, radius, _key, only_ring)| (rect, radius, only_ring));
-                slide(&ui.commands, from, focus, ui.theme);
-                ui.held = librecalc_abi::wait_event(ui.held, 0).unwrap_or(ui.held);
+                ui.held = slide(&ui.commands, from, focus, ui.theme, ui.held);
                 if ui.held & (0b1111 | 1 << Key::Backspace as u8) != 0 {
                     // A key still down from the old screen is not a new press: give it a fresh repeat delay.
                     ui.repeat = (librecalc_abi::uptime().unwrap_or(0) + 400_000, 0);
@@ -516,7 +529,8 @@ pub fn next_keys(held: &mut u64, repeat: &mut (u64, u32), animating: bool, repai
         let mut pressed = keys & !*held;
         if pressed & REPEATING != 0 {
             *repeat = (after + 400_000, 0);
-        } else if keys & REPEATING != 0 && after >= repeat.0 {
+        } else if pressed == 0 && keys & REPEATING != 0 && after >= repeat.0 {
+            // Apps take one key at a time: a repeat waits for a new press.
             (pressed, *repeat) = (keys & REPEATING, (after + 80_000, repeat.1 + 1));
         }
         // A modifier turning off presses nothing, but the status bar still has to show it.
@@ -566,7 +580,9 @@ fn slide(
     from: i16,
     focus: Option<(Rect, u16, bool)>,
     theme: Theme,
-) {
+    mut held: u64,
+) -> u64 {
+    const MODIFIERS: u64 = !0 << Key::ShiftOn as u8;
     const DURATION_US: u64 = 260_000;
     let mut pixels = [0; 320 * ROWS as usize];
     let mut overlay: Vec<Command> = Vec::with_capacity(4);
@@ -589,7 +605,14 @@ fn slide(
         ..Motion::default()
     };
     loop {
-        let (now, mut moving) = (librecalc_abi::uptime().unwrap_or(0), false);
+        let keys = librecalc_abi::wait_event(held, 0).unwrap_or(held);
+        let pressed = keys & !held & !MODIFIERS != 0;
+        held = keys & (held | MODIFIERS);
+        let mut now = librecalc_abi::uptime().unwrap_or(0);
+        if pressed {
+            now = now.max(start + DURATION_US);
+        }
+        let mut moving = false;
         let x = motion.value(0, now, 260, &mut moving);
         overlay.clear();
         if let Some((target, radius, only_ring)) = focus {
@@ -622,7 +645,7 @@ fn slide(
             );
         }
         if !moving {
-            break;
+            return held;
         }
     }
 }
@@ -846,7 +869,9 @@ impl Ui {
         } else {
             self.press = None;
             self.last_focus_key = None;
-        }    }
+            self.pending_focus = None;
+        }
+    }
 
     pub fn column(&mut self) -> Node<'_> {
         self.push(Kind::Column)
@@ -957,6 +982,9 @@ impl Ui {
         let alpha = Key::AlphaOn.is_pressed(self.held) || Key::AlphaLock.is_pressed(self.held);
         let (key, typed) = (0..64)
             .filter(|&key| self.keys >> key & 1 != 0)
+            .filter(|&key| {
+                key != Key::Backspace as u8 || !Key::AlphaLock.is_pressed(self.held)
+            })
             .find_map(|key| Some((key, key_text(key, shift, alpha, mode)?)))
             .filter(|_| self.layer > 0 || self.behind.is_none())?;
         self.keys &= !(1 << key);
@@ -987,6 +1015,15 @@ impl Ui {
         top < offset + SCREEN.height && offset < top + height
     }
 
+    pub(crate) fn has_beside(&self, right: bool) -> bool {
+        let from = self.targets.get(self.focus);
+        self.layer == 0
+            && self.behind.is_none()
+            && from.is_some_and(|&(from, _)| {
+                self.targets.iter().any(|&(to, _)| beside(from, to, right))
+            })
+    }
+
     /// Requests a redraw after the given delay, without blocking input.
     pub fn repaint_after(&mut self, milliseconds: u64) {
         self.repaint_at = self
@@ -1015,6 +1052,7 @@ impl Ui {
 
     pub fn launch(&mut self, app: u32) -> Result<u32, Error> {
         let result = librecalc_abi::launch(app);
+        self.held = librecalc_abi::wait_event(self.held, 0).unwrap_or(self.held);
         if matches!(result, Ok(_) | Err(Error::EFAULT | Error::EINTR)) {
             self.entrance = Some(-320);
         }
@@ -1337,7 +1375,7 @@ impl Ui {
             _ => {}
         }
         if let Some(place) = focusable {
-            self.targets[place] = rect;
+            self.targets[place] = (rect, clip);
         }
         let content = Rect {
             x: rect.x + x,
@@ -1479,7 +1517,12 @@ impl Ui {
     }
 }
 
-fn navigate(focus: usize, targets: &[Rect], keys: u64) -> usize {
+fn beside(from: Rect, to: Rect, right: bool) -> bool {
+    let (a, b) = if right { (from, to) } else { (to, from) };
+    a.y < b.y + b.height && b.y < a.y + a.height && 2 * a.x + a.width < 2 * b.x + b.width
+}
+
+fn navigate(focus: usize, targets: &[(Rect, Rect)], keys: u64) -> usize {
     let focus = focus.min(targets.len().saturating_sub(1));
     let center = |rect: Rect| {
         (
@@ -1493,25 +1536,30 @@ fn navigate(focus: usize, targets: &[Rect], keys: u64) -> usize {
         (Key::Up, 0, -1),
         (Key::Down, 0, 1),
     ];
-    let (Some(&from), Some((_, dx, dy))) = (
+    let (Some(&(from, area)), Some((_, dx, dy))) = (
         targets.get(focus),
         arrows.into_iter().find(|(key, ..)| key.is_pressed(keys)),
     ) else {
         return focus;
     };
     let (x, y) = center(from);
-    let nearest = (0..).zip(targets).filter_map(|(index, &target)| {
+    let nearest = (0..).zip(targets).filter_map(|(index, &(target, scrolled))| {
         let (tx, ty) = center(target);
         let (main, cross) = (
             (tx - x) * dx + (ty - y) * dy,
             ((tx - x) * dy + (ty - y) * dx).abs(),
         );
-        (main > 0).then_some((main + 2 * cross, index))
+        let elsewhere = if dx != 0 {
+            !beside(from, target, dx > 0)
+        } else {
+            area != SCREEN && area != scrolled
+        };
+        (main > 0).then_some((elsewhere, main + 2 * cross, index))
     });
     let next = focus.wrapping_add_signed(dx as isize);
     nearest
         .min()
-        .map(|(_, index)| index)
+        .map(|(.., index)| index)
         .or((dx != 0 && next < targets.len()).then_some(next))
         .unwrap_or(focus)
 }

@@ -191,15 +191,15 @@ impl Editor {
             }
         } else if let Some(text) = ui.take_paste() {
             self.paste(&text);
-        } else if ui.take(Key::Left) {
+        } else if !self.leaves(ui, false, shift) && ui.take(Key::Left) {
             self.step_horizontal(false, shift);
-        } else if ui.take(Key::Right) {
+        } else if !self.leaves(ui, true, shift) && ui.take(Key::Right) {
             self.step_horizontal(true, shift);
         } else if ui.pressed(Key::Up) && self.step_vertical(true, shift) {
             ui.take(Key::Up);
         } else if ui.pressed(Key::Down) && self.step_vertical(false, shift) {
             ui.take(Key::Down);
-        } else if !ui.held(Key::AlphaOn) && !ui.held(Key::AlphaLock) && ui.take(Key::Backspace) {
+        } else if !ui.held(Key::AlphaOn) && ui.take(Key::Backspace) {
             if !self.delete_selection() {
                 if shift {
                     *self = Self::default();
@@ -211,6 +211,16 @@ impl Editor {
             return false;
         }
         true
+    }
+
+    fn leaves(&self, ui: &Ui, right: bool, shift: bool) -> bool {
+        let end = if right { self.root.len() } else { 0 };
+        self.path.is_empty()
+            && self.pos == end
+            && self.anchor.is_none()
+            && !shift
+            && ui.repeats() == 0
+            && ui.has_beside(right)
     }
 
     fn offset(&self) -> usize {

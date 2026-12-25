@@ -42,8 +42,15 @@ const KEYS: [(Key, &str, &str); 35] = [
     (Key::Ans, "", ""),
 ];
 
-fn text(key: Key, shift: bool, alpha: bool) -> Option<&'static str> {
-    if alpha {
+fn text(key: Key, keys: u64) -> Option<&'static str> {
+    let (shift, lock) = (
+        Key::ShiftOn.is_pressed(keys),
+        Key::AlphaLock.is_pressed(keys),
+    );
+    if lock && key as u8 == Key::Backspace as u8 {
+        return None;
+    }
+    if lock || Key::AlphaOn.is_pressed(keys) {
         return keyboard::text(key as u8, shift, true, InputMode::Text);
     }
     let &(_, plain, shifted) = KEYS.iter().find(|entry| entry.0 as u8 == key as u8)?;
@@ -51,11 +58,13 @@ fn text(key: Key, shift: bool, alpha: bool) -> Option<&'static str> {
 }
 
 pub fn typed(ui: &mut Ui) -> Option<&'static str> {
-    let shift = ui.held(Key::ShiftOn);
-    let alpha = ui.held(Key::AlphaOn) || ui.held(Key::AlphaLock);
+    let modifiers = [Key::ShiftOn, Key::AlphaOn, Key::AlphaLock]
+        .into_iter()
+        .filter(|&key| ui.held(key))
+        .fold(0, |keys, key| keys | 1 << key as u8);
     for &(key, ..) in &KEYS {
         if ui.pressed(key)
-            && let Some(typed) = text(key, shift, alpha)
+            && let Some(typed) = text(key, modifiers)
         {
             ui.take(key);
             return Some(typed);
@@ -65,11 +74,9 @@ pub fn typed(ui: &mut Ui) -> Option<&'static str> {
 }
 
 pub fn typed_raw(pressed: u64, keys: u64) -> Option<&'static str> {
-    let shift = Key::ShiftOn.is_pressed(keys);
-    let alpha = Key::AlphaOn.is_pressed(keys) || Key::AlphaLock.is_pressed(keys);
     KEYS.iter()
         .filter(|entry| entry.0.is_pressed(pressed))
-        .find_map(|entry| text(entry.0, shift, alpha))
+        .find_map(|entry| text(entry.0, keys))
 }
 
 pub const TOOLBOX: [&[&str]; 11] = [
