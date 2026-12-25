@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{Align, Font, Icon, Response, Theme, Ui, text_size};
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use librecalc_shared::shared;
 use n0120_hardware::keyboard::{InputMode, Key};
 
@@ -33,6 +33,33 @@ impl Response {
             click();
         }
     }
+}
+
+fn wrap(text: &str, font: Font) -> Vec<String> {
+    const WIDTH: i16 = 268;
+    let mut lines = alloc::vec![String::new()];
+    for word in text.split(' ') {
+        let line = lines.last_mut().unwrap();
+        let start = line.len();
+        if start > 0 {
+            line.push(' ');
+        }
+        line.push_str(word);
+        if start > 0 && text_size(line, font).width > WIDTH {
+            line.truncate(start);
+            lines.push(word.into());
+        }
+        while text_size(lines.last().unwrap(), font).width > WIDTH {
+            let line = lines.last_mut().unwrap();
+            let mut end = line.len();
+            while text_size(&line[..end], font).width > WIDTH {
+                end = line.floor_char_boundary(end - 1);
+            }
+            let rest = line.split_off(end);
+            lines.push(rest);
+        }
+    }
+    lines
 }
 
 /// Never 0, which is an app's own overlay.
@@ -108,13 +135,21 @@ impl Ui {
             });
     }
 
+    #[shared("librecalc_ui_hints", Ui)]
     pub fn hints(&mut self, hints: &[(&str, &str)]) {
         let Theme {
             track, secondary, ..
         } = self.theme;
+        let gaps = 2 * hints.len() as i16 - 1;
+        let texts: i16 = hints
+            .iter()
+            .map(|(key, action)| {
+                text_size(key, Font::SmallStrong).width + 10 + text_size(action, Font::Small).width
+            })
+            .sum();
         self.row()
             .padding(12, 5)
-            .gap(12)
+            .gap(((296 - texts) / gaps.max(1)).clamp(4, 12))
             .align(Align::Center)
             .show(|ui| {
                 for &(key, action) in hints {
@@ -382,11 +417,20 @@ impl Ui {
         Change(next)
     }
 
+    #[shared("librecalc_ui_dialog", Ui)]
     pub fn dialog(&mut self, title: &str, message: &str, buttons: &[&str]) -> Change<usize> {
         let (secondary, mut picked) = (self.theme.secondary, None);
         let back = self.panel(Align::Center, |ui| {
-            ui.text(title).font(Font::TitleStrong);
-            ui.text(message).color(secondary);
+            ui.column().show(|ui| {
+                for line in wrap(title, Font::TitleStrong) {
+                    ui.text(&line).font(Font::TitleStrong);
+                }
+            });
+            ui.column().show(|ui| {
+                for line in wrap(message, Font::Body) {
+                    ui.text(&line).color(secondary);
+                }
+            });
             ui.grid(buttons.len() as i16).gap(8).show(|ui| {
                 for (index, button) in buttons.iter().enumerate() {
                     ui.button(button).on_click(|| picked = Some(index));
