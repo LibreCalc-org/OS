@@ -4,7 +4,7 @@ use std::path::Path;
 fn main() {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let vendor = Path::new(&manifest_dir).join("../../vendor/eigenmath");
-    for file in ["eigenmath.c", "port.c", "port.h"] {
+    for file in ["eigenmath.c", "port.c", "port.h", "port_atoms.h"] {
         println!("cargo:rerun-if-changed={}", vendor.join(file).display());
     }
     let shared_library = std::env::var_os("CARGO_FEATURE_SHARED_LIBRARY").is_some();

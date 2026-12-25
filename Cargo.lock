@@ -753,6 +753,7 @@ dependencies = [
  "librecalc-abi",
  "librecalc-math",
  "librecalc-numeric",
+ "n0120-hardware",
 ]
 
 [[package]]

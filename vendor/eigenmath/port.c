@@ -19,6 +19,7 @@ void gc(void);
 
 // From Rust.
 size_t port_format_g(double value, char *out, size_t size);
+int port_interrupted(void);
 
 // ---- string.h (memset, memcpy and strlen come from Rust's compiler_builtins) ----
 
@@ -233,12 +234,12 @@ __attribute__((naked)) void longjmp(jmp_buf env, int value)
 
 // ---- LibreCalc glue ----
 
-enum { PORT_OK, PORT_ERROR, PORT_OUT_OF_MEMORY, PORT_TOO_LONG };
+enum { PORT_OK, PORT_ERROR, PORT_OUT_OF_MEMORY, PORT_TOO_LONG, PORT_INTERRUPTED };
 
 static char *output;
 static size_t output_size, output_length;
 static int status;
-static char *stack_limit;
+static char *stack_limit, *stack_top;
 static char *pending;
 
 // Results are printed one per line, errors in RED (2) as "Stop: <message>".
@@ -272,11 +273,31 @@ char *readfile(char *filename)
 void exit(int code)
 {
 	if (code) {
-		status = PORT_OUT_OF_MEMORY;
+		status = code == 1 ? PORT_OUT_OF_MEMORY : PORT_INTERRUPTED;
 		output_length = 0;
 		output[0] = 0;
 	}
 	longjmp(jmpbuf, 1);
+}
+
+static int work_done;
+
+// Stops the evaluation when BACK or HOME is pressed. `work` keeps this rare enough to be cheap.
+void port_poll(int work)
+{
+	work_done += work;
+	if (work_done < 256)
+		return;
+	work_done = 0;
+	if (port_interrupted())
+		exit(2);
+}
+
+void port_untag_c_stack(void)
+{
+	jmp_buf registers;
+	setjmp(registers);
+	port_untag_stack((uintptr_t *) registers, (uintptr_t *) stack_top);
 }
 
 int port_stack_low(void)
@@ -298,6 +319,7 @@ static uintptr_t *next_bignum(uintptr_t bignum)
 
 void *port_bignum(size_t size)
 {
+	port_poll(1 + size / 64);
 	void *p = malloc(size);
 	if (p == NULL)
 		exit(1);
@@ -428,6 +450,7 @@ int eigenmath_eval(char *input, char *out, size_t out_size, char *stack_base, si
 
 	stack_limit = stack_base + 6 * 1024; // room for whatever runs past eval's check
 	char *top = (char *) ((uintptr_t) (stack_base + stack_size) & ~(uintptr_t) 7);
+	stack_top = top;
 
 	// One-line output instead of the 2D layout.
 	pending = "tty = 1";

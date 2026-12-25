@@ -3,7 +3,7 @@
 //! notation out.
 
 use alloc::string::String;
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use librecalc_math::{AngleMode, MathErr};
 
 use crate::syntax::from_eigenmath;
@@ -22,6 +22,8 @@ unsafe extern "C" {
     ) -> i32;
 }
 
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
 static ANGLE: AtomicU8 = AtomicU8::new(AngleMode::Rad as u8);
 
 /// Sets how `eval` reads trigonometric functions. Eigenmath itself only knows radians.
@@ -35,6 +37,8 @@ const PORT_OK: i32 = 0;
 const PORT_OUT_OF_MEMORY: i32 = 2;
 #[cfg(target_os = "none")]
 const PORT_TOO_LONG: i32 = 3;
+#[cfg(target_os = "none")]
+const PORT_INTERRUPTED: i32 = 4;
 
 /// Eigenmath recurses deeply, so it runs on its own stack instead of the app's 32 KiB.
 #[cfg(target_os = "none")]
@@ -46,6 +50,9 @@ static STACK: core::sync::atomic::AtomicPtr<u8> =
 #[cfg(target_os = "none")]
 /// Runs Eigenmath code, returning what it printed.
 pub(crate) fn run(code: &str) -> Result<String, MathErr> {
+    if INTERRUPTED.load(Ordering::Relaxed) {
+        return Err(MathErr::Interrupted);
+    }
     let mut stack = STACK.load(Ordering::Relaxed);
     if stack.is_null() {
         stack =
@@ -53,7 +60,7 @@ pub(crate) fn run(code: &str) -> Result<String, MathErr> {
         STACK.store(stack, Ordering::Relaxed);
     }
     let mut input: alloc::vec::Vec<u8> = code.bytes().chain([0]).collect();
-    let mut out = alloc::vec![0u8; 1024];
+    let mut out = alloc::vec![0u8; 2048];
     let mut length = 0;
     let status = unsafe {
         eigenmath_eval(
@@ -70,6 +77,10 @@ pub(crate) fn run(code: &str) -> Result<String, MathErr> {
         PORT_OK => Ok(text),
         PORT_OUT_OF_MEMORY => Err(MathErr::OutOfMemory),
         PORT_TOO_LONG => Err(MathErr::Overflow),
+        PORT_INTERRUPTED => {
+            INTERRUPTED.store(true, Ordering::Relaxed);
+            Err(MathErr::Interrupted)
+        }
         _ => Err(error_kind(&text)),
     }
 }
@@ -111,6 +122,7 @@ fn angle() -> AngleMode {
 /// Evaluates `input`, written in Calcul's syntax, and writes the exact result in Calcul's
 /// notation to `out`.
 pub fn eval(input: &str, out: &mut [u8]) -> Result<usize, MathErr> {
+    INTERRUPTED.store(false, Ordering::Relaxed);
     let angle = angle();
     let result = if let Some(factors) = syntax::factor_integer(input) {
         factors

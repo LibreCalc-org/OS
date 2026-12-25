@@ -21,4 +21,5 @@ pub enum MathErr {
     OutOfMemory = 6,
     Overflow = 7,
     InvalidArgCount = 8,
+    Interrupted = 9,
 }

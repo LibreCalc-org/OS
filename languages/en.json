@@ -118,7 +118,8 @@
       "Singular matrix",
       "Out of memory",
       "Overflow",
-      "Invalid arguments"
+      "Invalid arguments",
+      "Interrupted"
     ]
   },
   "chemistry": {
