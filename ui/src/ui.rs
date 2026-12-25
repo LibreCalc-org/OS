@@ -196,6 +196,9 @@ pub struct Ui {
     commands: Vec<Command>,
     targets: Vec<Rect>,
     modal: Option<core::ops::Range<usize>>,
+    pub(crate) modal_id: u32,
+    shown_id: u32,
+    chosen: bool,
     pub(crate) layer: usize,
     behind: Option<usize>,
     appear: Motion,
@@ -428,9 +431,14 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
         ui.elements.clear();
         ui.focus_selector();
 
+        let another = core::mem::replace(&mut ui.shown_id, ui.modal_id) != ui.modal_id;
         let (focus, range) = match (ui.modal.take(), ui.behind) {
             (Some(range), None) => {
-                ui.behind = Some(ui.focus);
+                (ui.behind, ui.chosen) = (Some(ui.focus), false);
+                (range.start, range)
+            }
+            // A second OK must not confirm the dialog that just replaced a menu.
+            (Some(range), Some(_)) if another && !core::mem::take(&mut ui.chosen) => {
                 (range.start, range)
             }
             (Some(range), Some(_)) => (ui.focus, range),
@@ -970,7 +978,7 @@ impl Ui {
     }
 
     pub fn set_focus(&mut self, focus: usize) {
-        (self.focus, self.motion) = (focus, 0);
+        (self.focus, self.motion, self.chosen) = (focus, 0, true);
         // A dialog that just closed gives this focus back, not the one from before it.
         self.behind = self.behind.map(|_| focus);
         self.math_input = None;
@@ -1115,7 +1123,7 @@ impl Node<'_> {
         content(ui);
         ui.layer -= usize::from(overlay);
         if overlay {
-            ui.modal = Some(first..ui.focusables);
+            (ui.modal, ui.modal_id) = (Some(first..ui.focusables), 0);
         }
         ui.color = outer;
         ui.elements[index].end = ui.elements.len();

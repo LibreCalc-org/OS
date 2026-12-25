@@ -35,6 +35,13 @@ impl Response {
     }
 }
 
+/// Never 0, which is an app's own overlay.
+fn id(title: &str) -> u32 {
+    title.bytes().fold(0x811C_9DC5, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    }) | 1
+}
+
 impl Ui {
     #[shared("librecalc_ui_status_bar", Ui)]
     pub fn status_bar(&mut self, title: &str) {
@@ -386,6 +393,7 @@ impl Ui {
                 }
             });
         });
+        self.modal_id = id(title);
         Change(picked.or(back.then_some(0)))
     }
 
@@ -409,6 +417,7 @@ impl Ui {
                 }
             });
         });
+        self.modal_id = id(title);
         Change(picked.or(back.then_some(None)))
     }
     fn panel(&mut self, place: Align, content: impl FnOnce(&mut Ui)) -> bool {
