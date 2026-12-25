@@ -785,6 +785,7 @@ dependencies = [
  "graphite-ui",
  "librecalc-abi",
  "librecalc-i18n",
+ "librecalc-usb",
  "n0120-hardware",
 ]
 
@@ -845,6 +846,7 @@ dependencies = [
  "librecalc-abi",
  "librecalc-i18n",
  "librecalc-numeric",
+ "librecalc-usb",
  "n0120-hardware",
 ]
 
@@ -927,6 +929,13 @@ dependencies = [
  "librecalc-i18n",
  "librecalc-numeric",
  "n0120-hardware",
+]
+
+[[package]]
+name = "librecalc-usb"
+version = "1.0.1"
+dependencies = [
+ "librecalc-abi",
 ]
 
 [[package]]

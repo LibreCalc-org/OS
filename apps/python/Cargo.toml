@@ -14,6 +14,7 @@ graphite-ui = { path = "../../ui" }
 librecalc-abi = { path = "../../kernel/abi" }
 libm = "0.2"
 librecalc-numeric.workspace = true
+librecalc-usb.workspace = true
 
 [build-dependencies]
 cc = "1.11"

@@ -6,7 +6,7 @@ It talks to a calculator plugged in over USB (needs pyusb and libusb; on Linux, 
 giving access to 0483:a291; on Windows, the WinUSB driver), or to the N0120 emulator's USB/IP
 server (`--usbip-serve`) over TCP. By default it uses a plugged-in calculator if there is one,
 and the emulator otherwise; --usb or --emulator picks one. The Python app must show its script
-list or its shell. The protocol is described in apps/python/src/transfer.rs.
+list or its shell. The protocol is described in usb/src/lib.rs.
 
     lcpy.py list
     lcpy.py push snake.py [NAME]
@@ -21,6 +21,8 @@ import os
 import socket
 import struct
 import sys
+import time
+import zlib
 
 USBIP_VERSION = 0x0111
 OP_REQ_IMPORT = 0x8003
@@ -32,10 +34,12 @@ PACKET = 64
 TIMEOUT = 20.0
 VENDOR_ID = 0x0483
 PRODUCT_ID = 0xA291
-NOT_LISTENING = "is the Python app's script list or shell shown?"
+NOT_LISTENING = "is the Python app's script list or shell shown, and is LibreCalc up to date?"
 
-MAGIC = b"LCPY"
-STATUS = {1: "bad request", 2: "invalid script name", 3: "no such script", 4: "storage is full", 5: "script is too large"}
+MAGIC = b"LCP2"
+MAX_SIZE = 32 * 1024
+STATUS = {1: "bad request", 2: "invalid script name", 3: "no such script", 4: "storage is full",
+          6: "the calculator is busy: go back to the Python app's script list or shell and try again"}
 
 
 def read_length(size):
@@ -155,14 +159,36 @@ def open_device(arguments):
     return UsbIpDevice(arguments.host, arguments.port)
 
 
-def request(device, command, name="", data=b""):
+def exchange(device, magic, command, name, data):
     name = name.encode()
-    device.write(MAGIC + command + struct.pack("<BI", len(name), len(data)) + name + data)
-    header = device.read(9)
-    if header[:4] != MAGIC:
-        raise ConnectionError("the calculator's reply is not LCPY")
-    status, length = struct.unpack("<BI", header[4:9])
-    payload = header[9:] + device.read(length - len(header[9:])) if length > len(header[9:]) else header[9:9 + length]
+    sent = os.urandom(4)
+    header = magic + command + struct.pack("<BI", len(name), len(data)) + sent
+    checksum = struct.pack("<I", zlib.crc32(header + name + data))
+    device.write(header + checksum + name + data)
+    deadline = time.monotonic() + TIMEOUT
+    received = b""
+    while True:
+        # Replies to requests that an earlier run gave up on come first.
+        at = received.find(magic)
+        while at >= 0 and at + 13 <= len(received) and received[at + 9:at + 13] != sent:
+            at = received.find(magic, at + 1)
+        if at >= 0 and at + 13 <= len(received):
+            break
+        received = received[at if at >= 0 else -3:]
+        if time.monotonic() > deadline:
+            raise ConnectionError(f"the calculator did not answer: {NOT_LISTENING}")
+        received += device.read(1)
+    status, length = struct.unpack("<BI", received[at + 4:at + 9])
+    payload = received[at + 13:]
+    if length > len(payload):
+        payload += device.read(length - len(payload))
+    return status, payload[:length]
+
+
+def request(device, command, name="", data=b""):
+    if len(data) > MAX_SIZE:
+        raise RuntimeError("script is too large: the limit is 32 KiB")
+    status, payload = exchange(device, MAGIC, command, name, data)
     if status != 0:
         detail = payload.decode(errors="replace")
         raise RuntimeError(STATUS.get(status, f"error {status}") + (f": {detail}" if detail else ""))

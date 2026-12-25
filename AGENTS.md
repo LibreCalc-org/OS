@@ -157,7 +157,7 @@ kill "$(cat /tmp/usbip.pid)"
 ```
 
 The app answers while its script list or shell is shown. The protocol is described in
-`apps/python/src/transfer.rs`. Keys are pressed one a second (7 only waits).
+`usb/src/lib.rs`. Keys are pressed one a second (7 only waits).
 `N120_USBIP_SPEED=1` runs in real time: at the default, unlimited speed, the calculator reaches
 its power-off timeout within seconds. While Home is shown, `tools/lcnwa.py` installs external
 apps the same way: `python3 tools/lcnwa.py install APP.nwa --emulator`.

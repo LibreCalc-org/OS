@@ -359,7 +359,7 @@ def dfu(args):
 
 
 STATUS = {1: "bad request", 2: "no such app", 3: "cancelled on the calculator", 4: "not enough space",
-          5: "request too large", 6: "the calculator could not install it", 7: "the app is open"}
+          6: "the calculator could not install it", 7: "the calculator is busy, or the app is open"}
 WRITE_SIZE = 4096
 # How long the calculator may wait for its user.
 ANSWER_TIMEOUT = 300
@@ -367,23 +367,17 @@ ANSWER_TIMEOUT = 300
 
 def request(device, command, name="", data=b"", patient=False):
     import lcpy
-    name = name.encode()
-    device.write(b"LCAP" + command + struct.pack("<BI", len(name), len(data)) + name + data)
     timeout = lcpy.TIMEOUT
     if patient:
         lcpy.TIMEOUT = ANSWER_TIMEOUT
         if hasattr(device, "socket"):
             device.socket.settimeout(ANSWER_TIMEOUT)
     try:
-        header = device.read(9)
+        status, payload = lcpy.exchange(device, b"LCA2", command, name, data)
     finally:
         lcpy.TIMEOUT = timeout
         if hasattr(device, "socket"):
             device.socket.settimeout(timeout)
-    if header[:4] != b"LCAP":
-        raise ConnectionError("the calculator's reply is not LCAP")
-    status, length = struct.unpack("<BI", header[4:9])
-    payload = header[9:] + device.read(length - len(header[9:])) if length > len(header[9:]) else header[9:9 + length]
     if status != 0:
         detail = payload.decode(errors="replace")
         raise RuntimeError(STATUS.get(status, f"error {status}") + (f" ({detail})" if detail else ""))
@@ -461,7 +455,7 @@ def main():
         return print(f"{args.output}: {name}, {len(lca)} bytes")
 
     import lcpy
-    lcpy.NOT_LISTENING = "does the calculator show Home?"
+    lcpy.NOT_LISTENING = "does the calculator show Home, and is LibreCalc up to date?"
     apps = [load_app(argument, args.eadk) for argument in getattr(args, "apps", [])]
     try:
         device = lcpy.open_device(args)

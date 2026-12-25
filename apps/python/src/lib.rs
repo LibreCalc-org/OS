@@ -180,8 +180,9 @@ fn main() -> u32 {
                 home: true,
             };
         }
-        if idle && matches!(screen, Screen::Scripts | Screen::Shell) {
-            let (action, wait) = transfer::poll();
+        {
+            let listening = idle && matches!(screen, Screen::Scripts | Screen::Shell);
+            let (action, wait) = transfer::poll(!listening);
             ui.repaint_after(wait);
             match action {
                 transfer::Action::None => {}

@@ -38,7 +38,7 @@ fn main() -> u32 {
         .filter(|&app| !core::ptr::eq(app, &raw const __app_header))
         .collect();
     let mut external = external_apps();
-    let mut channel = Channel::default();
+    let mut channel = Channel::new();
     let mut prompt = Prompt::None;
     let mut icons = icon::Icons::new();
 
