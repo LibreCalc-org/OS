@@ -817,17 +817,32 @@ impl Laid {
 
     /// A one pixel line, as a staircase.
     fn line(&mut self, (x0, y0): (i16, i16), (x1, y1): (i16, i16), color: u16) {
-        let (x0, y0, x1, y1) = (i32::from(x0), i32::from(y0), i32::from(x1), i32::from(y1));
-        let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+        let (left, top) = (x0.min(x1), y0.min(y1));
+        let (width, height) = ((x1 - x0).abs() + 1, (y1 - y0).abs() + 1);
+        let steps = width.max(height) - 1;
+        let mut runs = vec![(i16::MAX, i16::MIN); width as usize];
         for step in 0..=steps {
-            self.fill(
-                (x0 + (x1 - x0) * step / steps) as i16,
-                (y0 + (y1 - y0) * step / steps) as i16,
-                1,
-                1,
-                color,
-            );
+            let at = |from: i16, to: i16| {
+                from + (i32::from(to - from) * i32::from(step) / i32::from(steps.max(1))) as i16
+            };
+            let run = &mut runs[(at(x0, x1) - left) as usize];
+            let y = at(y0, y1) - top;
+            *run = (run.0.min(y), run.1.max(y));
         }
+        self.push(
+            Rect {
+                x: left,
+                y: top,
+                width,
+                height,
+            },
+            color,
+            Shape::Columns {
+                runs,
+                width: 1,
+                alpha: 255,
+            },
+        );
     }
 
     fn text(&mut self, c: char, x: i16, font: Font, color: u16) -> i16 {

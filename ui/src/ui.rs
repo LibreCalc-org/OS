@@ -979,6 +979,14 @@ impl Ui {
         self.stale = true;
     }
 
+    pub fn in_view(&self, top: i16, height: i16) -> bool {
+        let offset = self
+            .scrolls
+            .first()
+            .map_or(0, |scroll| scroll.shown(self.now).x);
+        top < offset + SCREEN.height && offset < top + height
+    }
+
     /// Requests a redraw after the given delay, without blocking input.
     pub fn repaint_after(&mut self, milliseconds: u64) {
         self.repaint_at = self
@@ -1311,6 +1319,14 @@ impl Ui {
                         y: rect.y + shape.rect.y,
                         ..shape.rect
                     };
+                    // Text may reach 2 pixels outside its rectangle.
+                    if rect.x - 2 >= clip.x + clip.width
+                        || rect.x + rect.width + 2 <= clip.x
+                        || rect.y - 2 >= clip.y + clip.height
+                        || rect.y + rect.height + 2 <= clip.y
+                    {
+                        continue;
+                    }
                     self.commands.push(Command {
                         rect,
                         clip,
