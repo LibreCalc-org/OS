@@ -20,7 +20,8 @@ use graphite_ui::{
 };
 use librecalc_abi::setting;
 use librecalc_eigenmath as eigenmath;
-use librecalc_math::AngleMode;
+use librecalc_math::{AngleMode, MathErr};
+use librecalc_numeric::round_decimals;
 
 librecalc_abi::app!(
     "apps.calculation",
@@ -107,6 +108,12 @@ fn main() -> u32 {
     for (name, value) in &variables {
         let _ = eigenmath::assign(name, value);
     }
+    if !variables.iter().any(|(name, _)| name == "Ans") {
+        let _ = eigenmath::assign("Ans", "0");
+    }
+    let digits = librecalc_abi::setting(setting::PRECISION)
+        .unwrap_or(10)
+        .clamp(1, 14) as usize;
     // The calculation picked in the history, and which part: 0 its expression, 1 its result,
     // 2 its approximation.
     let (mut input, mut selected, mut menu) =
@@ -189,7 +196,11 @@ fn main() -> u32 {
         } else if ui.take(Key::OK) || ui.take(Key::EXE) {
             // The picked part goes in the input where the cursor is.
             match selected.take() {
-                Some((row, at)) => part(&history[row], at).map_or((), |text| input.paste(text)),
+                Some((row, at)) => {
+                    if let Some(text) = part(&history[row], at) {
+                        input.paste(&round_decimals(text, 14));
+                    }
+                }
                 None => calculate = true,
             }
         } else if !alpha && ui.take(Key::Backspace) {
@@ -212,7 +223,7 @@ fn main() -> u32 {
             input.type_str(next);
         } else {
             while let Some(typed) = ui.typed(InputMode::Math) {
-                if input.root.is_empty() && ["+", "-", "*", "/", "^"].contains(&typed) {
+                if input.root.is_empty() && ["+", "*", "/", "^"].contains(&typed) {
                     input.type_str("Ans");
                 }
                 input.type_str(typed);
@@ -239,11 +250,16 @@ fn main() -> u32 {
                 _ => (line, None),
             };
             let eval = |text: &str| {
-                let mut out = [0; 256];
+                let mut out = [0; 1024];
                 eigenmath::eval(text, &mut out)
                     .map(|length| String::from_utf8_lossy(&out[..length]).into_owned())
             };
-            let result = eval(expr).map_err(|error| error as usize - 1);
+            let result = eval(expr)
+                .or_else(|error| match error {
+                    MathErr::Overflow => eval(&format!("float({expr})")).map_err(|_| error),
+                    _ => Err(error),
+                })
+                .map_err(|error| error as usize - 1);
             let approx = result
                 .as_ref()
                 .ok()
@@ -251,7 +267,11 @@ fn main() -> u32 {
                     librecalc_numeric::parse_float(exact).is_err() && !exact.contains('[')
                 })
                 .filter(|exact| !eigenmath::has_variables(exact))
-                .and_then(|exact| eval(&format!("float({exact})")).ok())
+                .and_then(|exact| {
+                    eval(&format!("float({exact})"))
+                        .ok()
+                        .filter(|approx| approx != exact)
+                })
                 .unwrap_or_default();
             if let Ok(exact) = &result {
                 for name in core::iter::once("Ans").chain(name) {
@@ -297,7 +317,7 @@ fn main() -> u32 {
                     let seen =
                         picked.is_some() || known.is_none_or(|height| ui.in_view(top, height));
                     let mut card =
-                        seen.then(|| Card::new(entry, picked.map(|(_, at)| at), s, theme));
+                        seen.then(|| Card::new(entry, picked.map(|(_, at)| at), digits, s, theme));
                     let height = card.as_ref().map_or(known.unwrap_or(0), |card| card.height);
                     heights[row] = Some(height);
                     if picked.is_none() && !ui.in_view(top, height) {
@@ -395,6 +415,7 @@ impl Card {
     fn new(
         (expr, result, approx): &saved::Entry,
         selected: Option<usize>,
+        digits: usize,
         s: Lang,
         theme: Theme,
     ) -> Self {
@@ -409,7 +430,7 @@ impl Card {
             false => theme.text,
         };
         let mut result = match result {
-            Ok(exact) => editor::parse(exact),
+            Ok(exact) => editor::parse(&round_decimals(exact, digits)),
             Err(error) => {
                 let message = s.list("calculation.errors").get(*error).copied();
                 message.unwrap_or("?").chars().map(Item::Char).collect()
@@ -419,7 +440,7 @@ impl Card {
         let split = result.len();
         if !approx.is_empty() {
             result.push(Item::Char('≈'));
-            result.extend(editor::parse(approx));
+            result.extend(editor::parse(&round_decimals(approx, digits)));
         }
         // Lines that fit the card, in the color of part `at`.
         let lines = |items: &[Item], at, input| {

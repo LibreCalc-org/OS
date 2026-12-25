@@ -34,6 +34,46 @@ pub fn format(value: f64, digits: usize) -> String {
     trim(&format!("{:.decimals$}", Float(value))).into()
 }
 
+/// `text` with each decimal number in it rounded to `digits` significant digits: `2√3 + 0.30000000000000004`
+/// becomes `2√3 + 0.3`, and `1.4999999999999999·10^(-9)` `1.5·10^(-9)`.
+#[shared("librecalc_num_round_decimals")]
+pub fn round_decimals(text: &str, digits: usize) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let length = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(rest.len());
+        let (number, after) = rest.split_at(length);
+        rest = after;
+        let power = after.strip_prefix("·10^(").and_then(|power| {
+            let (power, after) = power.split_once(')')?;
+            Some((power.parse::<i32>().ok()?, after))
+        });
+        let value: Option<f64> = number.parse().ok().filter(|_| number.contains('.'));
+        match (value, power) {
+            (Some(value), Some((power, after))) => {
+                let rounded = format(value, digits);
+                let (mantissa, power) = match rounded.as_str() {
+                    "10" => ("1", power + 1),
+                    rounded => (rounded, power),
+                };
+                out.push_str(&format!("{mantissa}·10^({power})"));
+                rest = after;
+            }
+            (Some(value), None) => match format(value, digits).split_once('E') {
+                Some((mantissa, power)) => out.push_str(&format!("{mantissa}·10^({power})")),
+                None => out.push_str(&format(value, digits)),
+            },
+            (None, _) => out.push_str(number),
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn trim(text: &str) -> &str {
     if text.contains('.') {
         text.trim_end_matches('0').trim_end_matches('.')
@@ -44,7 +84,20 @@ fn trim(text: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::format;
+    use super::{format, round_decimals};
+
+    #[test]
+    fn rounds_decimals_in_text() {
+        let round = |text| round_decimals(text, 10);
+        assert_eq!(round("2√3 + 0.30000000000000004"), "2√3 + 0.3");
+        assert_eq!(round("-3.589792907376932·10^(-9)"), "-3.589792907·10^(-9)");
+        assert_eq!(round("9.999999999999999·10^(-11)"), "1·10^(-10)");
+        assert_eq!(round("123456789012.75"), "1.23456789·10^(11)");
+        assert_eq!(
+            round("[12345678901234,1/3,x^2]"),
+            "[12345678901234,1/3,x^2]"
+        );
+    }
 
     #[test]
     fn formats() {
