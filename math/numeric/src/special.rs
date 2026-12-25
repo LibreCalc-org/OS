@@ -45,7 +45,7 @@ fn log1pmx(d: f64) -> f64 {
 /// ln Γ(z) − ((z − ½) ln z − z + ½ ln 2π), for z ≥ 10.
 fn stirling(z: f64) -> f64 {
     let w = 1.0 / (z * z);
-    (1.0 / 12.0 - w * (1.0 / 360.0 - w / 1260.0)) / z
+    (1.0 / 12.0 - w * (1.0 / 360.0 - w * (1.0 / 1260.0 - w * (1.0 / 1680.0 - w / 1188.0)))) / z
 }
 
 const LN_SQRT_2PI: f64 = 0.918_938_533_204_672_8;
@@ -144,6 +144,18 @@ pub fn beta_inc_pair(a: f64, b: f64, x: f64, y: f64) -> f64 {
     if x == 0.0 || y == 0.0 {
         return if x == 0.0 { 0.0 } else { 1.0 };
     }
+    if a >= 1e7 && b <= 1e-6 * a {
+        return beta_wide(a, b, x, y).1;
+    }
+    if b >= 1e7 && a <= 1e-6 * b {
+        return beta_wide(b, a, y, x).0;
+    }
+    if a.min(b) > 1e8 {
+        // Wilson and Hilferty's approximation for Fisher's law.
+        let ratio = libm::cbrt(x / a * (b / y));
+        let (u, v) = (1.0 / (9.0 * a), 1.0 / (9.0 * b));
+        return normal_cdf(((1.0 - v) * ratio - (1.0 - u)) / libm::sqrt(v * ratio * ratio + u));
+    }
     let front = beta_front(a, b, x, y);
     // The fraction converges fast below this point; use the symmetry above it.
     if x < (a + 1.0) / (a + b + 2.0) {
@@ -151,6 +163,17 @@ pub fn beta_inc_pair(a: f64, b: f64, x: f64, y: f64) -> f64 {
     } else {
         1.0 - front * beta_fraction(b, a, y) / b
     }
+}
+
+/// 1 - I_x(a, b) and I_x(a, b) for an a so much larger than b that the gamma function has all
+/// the digits.
+fn beta_wide(a: f64, b: f64, x: f64, y: f64) -> (f64, f64) {
+    let ln_x = if y < 0.5 {
+        libm::log1p(-y)
+    } else {
+        libm::log(x)
+    };
+    gamma_pq(b, -(a + 0.5 * (b - 1.0)) * ln_x)
 }
 
 /// xᵃ yᵇ / B(a, b), without subtracting the huge logarithms of a large a or b.
@@ -297,20 +320,20 @@ pub fn normal_inv(p: f64) -> f64 {
 }
 
 /// The x where the increasing `cdf` reaches `p`, between `low` and `high` (which are widened
-/// while `cdf` hasn't reached `p` at them, for unbounded supports).
+/// while `cdf` hasn't reached `p` at them, for unbounded supports). NaN when there is none.
 pub fn invert(cdf: &mut dyn FnMut(f64) -> f64, p: f64, mut low: f64, mut high: f64) -> f64 {
     if p.is_nan() || !(0.0..=1.0).contains(&p) {
         return f64::NAN;
     }
-    for _ in 0..60 {
-        if cdf(low) <= p {
-            break;
+    while !(cdf(low) <= p) {
+        if !low.is_finite() {
+            return f64::NAN;
         }
         low -= (high - low).max(1.0);
     }
-    for _ in 0..60 {
-        if cdf(high) >= p {
-            break;
+    while !(cdf(high) >= p) {
+        if !high.is_finite() {
+            return f64::NAN;
         }
         high += (high - low).max(1.0);
     }
@@ -353,6 +376,12 @@ mod tests {
         assert!(close(gamma_p(3.0, 10.0), 0.997_230_604_284_488_3, 1e-11));
         assert!(close(ln_gamma(10.0), 12.801_827_480_081_469, 1e-12));
         assert!(close(factorial(5.0), 120.0, 1e-15));
+        let v = 1e12;
+        let t2 = 1.96 * 1.96;
+        let tail = 0.5 * beta_inc_pair(0.5 * v, 0.5, v / (v + t2), t2 / (v + t2));
+        assert!(close(tail, 1.0 - 0.975_002_104_9, 1e-8));
+        assert!(close(beta_inc(5e17, 5e17, 0.5), 0.5, 1e-9));
+        assert!(invert(&mut |x| 0.5 + 0.0 * x, 0.7, 0.0, 1.0).is_nan());
         let x = invert(&mut normal_cdf, 0.3, 0.0, 1.0);
         assert!(close(x, normal_inv(0.3), 1e-9));
     }

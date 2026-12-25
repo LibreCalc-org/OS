@@ -101,7 +101,7 @@ fn fit(value: f64, width: i16, font: Font) -> String {
 }
 
 fn index_of(text: &str) -> Option<i64> {
-    let value = value_of(text)?;
+    let value = value_of(text, engine::angle())?;
     (value.is_finite() && libm::fabs(value - libm::round(value)) < 1e-9 && libm::fabs(value) < 1e9)
         .then(|| libm::round(value) as i64)
 }

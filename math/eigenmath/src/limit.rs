@@ -157,7 +157,7 @@ fn estimate(limit: &Limit, angle: AngleMode) -> Estimate {
     let sample = |h: f64| -> Option<(f64, f64)> {
         let (value, gap) = match &limit.point {
             Point::Finite { calcul, .. } => {
-                let a = numeric::value_of(calcul)?;
+                let a = numeric::value_of(calcul, numeric::Angle::from_setting(angle as u32))?;
                 let (left, right) = (f(a - h), f(a + h));
                 ((left + right) / 2.0, (right - left).abs())
             }

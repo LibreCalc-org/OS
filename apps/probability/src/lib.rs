@@ -36,16 +36,18 @@ enum Screen {
 type Outcome = Result<(f64, (f64, f64)), String>;
 
 fn evaluate(text: &str) -> Option<f64> {
+    let setting = librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0);
+    let angle = Angle::from_setting(setting);
     let constant = |name: &str| {
-        graphite_ui::shared::variable(name).and_then(|text| librecalc_numeric::value_of(&text))
+        graphite_ui::shared::variable(name)
+            .and_then(|text| librecalc_numeric::value_of(&text, angle))
     };
     let names = Names {
         variables: &[],
         functions: &[],
         constant: Some(&constant),
     };
-    let setting = librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0);
-    let expr = librecalc_numeric::parse(text, &names, Angle::from_setting(setting)).ok()?;
+    let expr = librecalc_numeric::parse(text, &names, angle).ok()?;
     Some(expr.eval(&[])).filter(|value| value.is_finite())
 }
 

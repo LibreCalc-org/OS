@@ -130,6 +130,10 @@ fn cell_text(value: f64) -> String {
     }
 }
 
+fn angle() -> Angle {
+    Angle::from_setting(librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0))
+}
+
 impl App {
     fn refresh(&mut self) {
         self.analysis = (0..3)
@@ -221,7 +225,7 @@ impl App {
             }
             return true;
         }
-        let Some(value) = value_of(&text) else {
+        let Some(value) = value_of(&text, angle()) else {
             (self.edit, self.invalid) = (Some(text), true);
             return false;
         };
@@ -554,7 +558,7 @@ impl App {
                     .take(fields)
                 {
                     let label = format!("{} {name} =", s.t("statistics.predict"));
-                    let result = value_of(&predict[field]).and_then(|v| match field {
+                    let result = value_of(&predict[field], angle()).and_then(|v| match field {
                         0 => Some(fit.eval(v)).filter(|y| y.is_finite()),
                         _ => fit.inverse(v),
                     });
@@ -688,8 +692,8 @@ impl App {
             Menu::Bins => {
                 let labels = [s.t("statistics.bin_start"), s.t("statistics.bin_width")];
                 if let Some(confirmed) = self.form(ui, s, s.list("statistics.graphs")[3], labels) {
-                    let start = value_of(&self.form[0]);
-                    let width = value_of(&self.form[1]).filter(|&w| w > 0.0);
+                    let start = value_of(&self.form[0], angle());
+                    let width = value_of(&self.form[1], angle()).filter(|&w| w > 0.0);
                     if !confirmed {
                         self.menu = Menu::None;
                     } else if width.is_some() && (start.is_some() || self.form[0].trim().is_empty())
@@ -742,17 +746,15 @@ impl App {
     }
 
     fn fill(&mut self) -> bool {
-        let constant = |name: &str| shared::variable(name).and_then(|text| value_of(&text));
+        let constant =
+            |name: &str| shared::variable(name).and_then(|text| value_of(&text, angle()));
         let names = Names {
             variables: &["n", "x"],
             functions: &[],
             constant: Some(&constant),
         };
-        let angle = Angle::from_setting(
-            librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0),
-        );
-        let count = value_of(&self.form[1]).filter(|&c| (1.0..=ROWS as f64).contains(&c));
-        let (Ok(expr), Some(count)) = (parse(&self.form[0], &names, angle), count) else {
+        let count = value_of(&self.form[1], angle()).filter(|&c| (1.0..=ROWS as f64).contains(&c));
+        let (Ok(expr), Some(count)) = (parse(&self.form[0], &names, angle()), count) else {
             self.form_error = true;
             return false;
         };

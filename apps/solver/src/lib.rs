@@ -108,7 +108,7 @@ fn angle() -> Angle {
 }
 
 fn variable(name: &str) -> Option<f64> {
-    shared::variable(name).and_then(|text| librecalc_numeric::value_of(&text))
+    shared::variable(name).and_then(|text| librecalc_numeric::value_of(&text, angle()))
 }
 
 fn names<'a>(variables: &'a [&'a str], constant: &'a dyn Fn(&str) -> Option<f64>) -> Names<'a> {

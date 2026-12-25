@@ -30,8 +30,12 @@ pub struct Functions {
     angle: Angle,
 }
 
+pub fn angle() -> Angle {
+    Angle::from_setting(librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0))
+}
+
 fn shared(name: &str) -> Option<f64> {
-    graphite_ui::shared::variable(name).and_then(|text| librecalc_numeric::value_of(&text))
+    graphite_ui::shared::variable(name).and_then(|text| librecalc_numeric::value_of(&text, angle()))
 }
 
 pub fn number(text: &str) -> Option<f64> {
@@ -39,7 +43,7 @@ pub fn number(text: &str) -> Option<f64> {
         constant: Some(&shared),
         ..Names::default()
     };
-    let value = parse(text, &names, Angle::Rad).ok()?.eval(&[]);
+    let value = parse(text, &names, angle()).ok()?.eval(&[]);
     value.is_finite().then_some(value)
 }
 

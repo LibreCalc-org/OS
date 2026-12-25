@@ -63,8 +63,12 @@ pub struct Sequences {
     depth: u8,
 }
 
+pub fn angle() -> Angle {
+    Angle::from_setting(librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0))
+}
+
 fn shared(name: &str) -> Option<f64> {
-    graphite_ui::shared::variable(name).and_then(|text| value_of(&text))
+    graphite_ui::shared::variable(name).and_then(|text| value_of(&text, angle()))
 }
 
 impl Sequences {
@@ -85,9 +89,7 @@ impl Sequences {
     }
 
     pub fn compile(&mut self) {
-        let angle = Angle::from_setting(
-            librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0),
-        );
+        let angle = angle();
         let constant = shared;
         let names = Names {
             variables: &["n"],
