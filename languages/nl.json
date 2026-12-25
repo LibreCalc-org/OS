@@ -530,6 +530,7 @@
       "Regressie"
     ],
     "second": "N/Y",
+    "full": "De tabel is vol: 100 rijen",
     "series": "Reeks",
     "invalid": "Ongeldig getal",
     "one_var": [
@@ -562,11 +563,12 @@
     ],
     "errors": [
       "Geen gegevens in deze reeks",
-      "Een frequentie is negatief",
+      "Negatieve N/Y: gelezen als Y, niet als frequentie",
       "Te weinig verschillende punten",
       "Dit model vraagt x > 0",
       "Dit model vraagt y > 0",
-      "Y-waarden nodig: vul kolom N/Y in"
+      "Y-waarden nodig: vul kolom N/Y in",
+      "Te veel klassen: kies een grotere breedte"
     ],
     "model": "Model",
     "models": [

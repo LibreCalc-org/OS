@@ -530,6 +530,7 @@
       "Regression"
     ],
     "second": "N/Y",
+    "full": "The table is full: 100 rows",
     "series": "Series",
     "invalid": "Invalid number",
     "one_var": [
@@ -562,11 +563,12 @@
     ],
     "errors": [
       "No data in this series",
-      "A frequency is negative",
+      "Negative N/Y: used as Y, not as frequency",
       "Not enough distinct points",
       "This model needs x > 0",
       "This model needs y > 0",
-      "Needs Y values: fill column N/Y"
+      "Needs Y values: fill column N/Y",
+      "Too many bins: choose a larger width"
     ],
     "model": "Model",
     "models": [

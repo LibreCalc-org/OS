@@ -16,6 +16,7 @@ pub enum Error {
     XPositive,
     YPositive,
     NoY,
+    Bins,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -38,10 +39,10 @@ pub fn weighted(rows: &[[f64; 2]]) -> Result<Vec<(f64, f64)>, Error> {
     let mut pairs = Vec::new();
     for &[x, n] in rows {
         let n = if n.is_nan() { 1.0 } else { n };
-        if !x.is_finite() || n == 0.0 {
+        if !x.is_finite() || n == 0.0 || n.is_infinite() {
             continue;
         }
-        if !(n > 0.0 && n.is_finite()) {
+        if n < 0.0 {
             return Err(Error::Frequency);
         }
         pairs.push((x, n));
@@ -58,7 +59,11 @@ pub fn one_var(rows: &[[f64; 2]]) -> Result<OneVar, Error> {
     }
     let sum: f64 = pairs.iter().map(|&(x, n)| x * n).sum();
     let squares: f64 = pairs.iter().map(|&(x, n)| x * x * n).sum();
-    let mean = sum / count;
+    let mean = if pairs[0].0 == pairs[pairs.len() - 1].0 {
+        pairs[0].0
+    } else {
+        sum / count
+    };
     // Around the mean rather than squares / count − mean², which cancels.
     let variance = pairs
         .iter()
@@ -117,6 +122,37 @@ pub fn median(sorted: &[(f64, f64)], count: f64) -> f64 {
     f64::NAN
 }
 
+pub fn clear_cell(rows: &mut Vec<[f64; 2]>, row: usize, side: usize) -> bool {
+    let Some(cells) = rows.get_mut(row).filter(|cells| !cells[side].is_nan()) else {
+        return false;
+    };
+    cells[side] = f64::NAN;
+    if cells.iter().all(|cell| cell.is_nan()) {
+        rows.remove(row);
+    }
+    true
+}
+
+/// The bin of a histogram that x is in. An x on an edge belongs to the bin on its right, also when
+/// rounding puts it just below: (1.7 - 1.5) / 0.05 is 3.9999999999999996.
+pub fn bin(x: f64, start: f64, width: f64) -> f64 {
+    let at = (x - start) / width;
+    let near = libm::round(at);
+    if libm::fabs(at - near) <= 1e-9 * near.abs().max(1.0) {
+        near
+    } else {
+        libm::floor(at)
+    }
+}
+
+fn mean(values: impl Iterator<Item = f64> + Clone) -> f64 {
+    let first = values.clone().next().unwrap_or(f64::NAN);
+    if values.clone().all(|v| v == first) {
+        return first;
+    }
+    values.clone().sum::<f64>() / values.count() as f64
+}
+
 pub fn points(rows: &[[f64; 2]]) -> Vec<(f64, f64)> {
     rows.iter()
         .filter(|row| row[0].is_finite() && row[1].is_finite())
@@ -135,8 +171,8 @@ pub fn two_var(points: &[(f64, f64)]) -> Result<TwoVar, Error> {
         return Err(Error::NotEnough);
     }
     let n = points.len() as f64;
-    let mx = points.iter().map(|p| p.0).sum::<f64>() / n;
-    let my = points.iter().map(|p| p.1).sum::<f64>() / n;
+    let mx = mean(points.iter().map(|p| p.0));
+    let my = mean(points.iter().map(|p| p.1));
     let (mut sxy, mut sxx, mut syy) = (0.0, 0.0, 0.0);
     for &(x, y) in points {
         sxy += (x - mx) * (y - my);
@@ -198,33 +234,49 @@ impl Model {
 pub struct Fit {
     pub model: Model,
     pub coefficients: Vec<f64>,
+    centred: Centred,
+    ln_a: f64,
     pub r: Option<f64>,
     pub r2: f64,
 }
 
 impl Fit {
     pub fn eval(&self, x: f64) -> f64 {
-        let c = &self.coefficients;
         match self.model {
             Model::Linear | Model::Quadratic | Model::Cubic | Model::Quartic => {
-                c.iter().fold(0.0, |sum, &k| sum * x + k)
+                self.centred.eval(x)
             }
-            Model::Exponential => c[0] * libm::exp(c[1] * x),
-            Model::Power => c[0] * libm::pow(x, c[1]),
-            Model::Logarithmic => c[0] + c[1] * libm::log(x),
+            // Not a·e^(bx): with years for x, a can be too large or too small for a number.
+            Model::Exponential => libm::exp(self.centred.eval(x)),
+            Model::Power => libm::exp(self.centred.eval(libm::log(x))),
+            Model::Logarithmic => self.centred.eval(libm::log(x)),
         }
     }
 
+    /// The first coefficient of a·e^(bx) or a·x^b when it is out of a number's range: a in
+    /// a·10^n, and n.
+    pub fn huge(&self) -> Option<(f64, f64)> {
+        let a = self.coefficients[0];
+        if self.ln_a.is_nan() || a.is_normal() {
+            return None;
+        }
+        let log = self.ln_a / core::f64::consts::LN_10;
+        let power = libm::floor(log);
+        Some((libm::exp((log - power) * core::f64::consts::LN_10), power))
+    }
+
     pub fn inverse(&self, y: f64) -> Option<f64> {
-        let [a, b] = self.coefficients[..] else {
+        let [constant, slope] = self.centred.coefficients[..] else {
             return None;
         };
+        let y = match self.model {
+            Model::Exponential | Model::Power => libm::log(y),
+            _ => y,
+        };
+        let x = self.centred.centre + self.centred.scale * (y - constant) / slope;
         let x = match self.model {
-            Model::Linear => (y - b) / a,
-            Model::Exponential => libm::log(y / a) / b,
-            Model::Power => libm::pow(y / a, 1.0 / b),
-            Model::Logarithmic => libm::exp((y - a) / b),
-            _ => return None,
+            Model::Power | Model::Logarithmic => libm::exp(x),
+            _ => x,
         };
         x.is_finite().then_some(x)
     }
@@ -234,22 +286,65 @@ impl Fit {
     }
 }
 
-fn polynomial(points: &[(f64, f64)], degree: usize) -> Option<Vec<f64>> {
+/// A polynomial in (x - centre) / scale, constant first: in x itself, years like 2015 to 2024
+/// leave few digits.
+#[derive(Clone, Debug)]
+struct Centred {
+    centre: f64,
+    scale: f64,
+    coefficients: Vec<f64>,
+}
+
+impl Centred {
+    fn eval(&self, x: f64) -> f64 {
+        let u = (x - self.centre) / self.scale;
+        self.coefficients
+            .iter()
+            .rev()
+            .fold(0.0, |sum, &k| sum * u + k)
+    }
+
+    fn expand(&self) -> Vec<f64> {
+        let mut out: Vec<f64> = vec![0.0; self.coefficients.len()];
+        for &k in self.coefficients.iter().rev() {
+            for i in (0..out.len()).rev() {
+                let lower = if i > 0 { out[i - 1] } else { 0.0 };
+                out[i] = (lower - self.centre * out[i]) / self.scale;
+            }
+            out[0] += k;
+        }
+        out
+    }
+}
+
+fn polynomial(points: &[(f64, f64)], degree: usize) -> Option<Centred> {
+    let centre = mean(points.iter().map(|p| p.0));
+    let level = mean(points.iter().map(|p| p.1));
+    let scale = points
+        .iter()
+        .fold(0.0, |far: f64, p| far.max(libm::fabs(p.0 - centre)));
     let size = degree + 1;
     let mut powers = vec![0.0; 2 * degree + 1];
     let mut rhs = vec![0.0; size];
     for &(x, y) in points {
+        let u = (x - centre) / scale;
         let mut p = 1.0;
         for (k, power) in powers.iter_mut().enumerate() {
             *power += p;
             if k < size {
-                rhs[k] += y * p;
+                rhs[k] += (y - level) * p;
             }
-            p *= x;
+            p *= u;
         }
     }
     let matrix: Vec<Vec<f64>> = (0..size).map(|i| powers[i..i + size].to_vec()).collect();
-    linear_system(&matrix, &rhs)
+    let mut coefficients = linear_system(&matrix, &rhs)?;
+    coefficients[0] += level;
+    Some(Centred {
+        centre,
+        scale,
+        coefficients,
+    })
 }
 
 /// Fits `model` to `points` by least squares. Exponential, power and logarithmic models are
@@ -281,7 +376,12 @@ pub fn fit(model: Model, points: &[(f64, f64)]) -> Result<Fit, Error> {
             _ => (x, y),
         })
         .collect();
-    let solved = polynomial(&transformed, model.degree()).ok_or(Error::NotEnough)?;
+    let centred = polynomial(&transformed, model.degree()).ok_or(Error::NotEnough)?;
+    let solved = centred.expand();
+    let ln_a = match model {
+        Model::Exponential | Model::Power => solved[0],
+        _ => f64::NAN,
+    };
     let coefficients = match model {
         Model::Exponential | Model::Power => vec![libm::exp(solved[0]), solved[1]],
         Model::Logarithmic => solved,
@@ -290,6 +390,8 @@ pub fn fit(model: Model, points: &[(f64, f64)]) -> Result<Fit, Error> {
     let mut fit = Fit {
         model,
         coefficients,
+        centred,
+        ln_a,
         r: None,
         r2: f64::NAN,
     };
@@ -297,13 +399,17 @@ pub fn fit(model: Model, points: &[(f64, f64)]) -> Result<Fit, Error> {
         let r = two_var(points).map_or(f64::NAN, |t| t.r);
         (fit.r, fit.r2) = (Some(r), r * r);
     } else {
-        let mean = points.iter().map(|p| p.1).sum::<f64>() / points.len() as f64;
+        let mean = mean(points.iter().map(|p| p.1));
         let total: f64 = points.iter().map(|p| (p.1 - mean) * (p.1 - mean)).sum();
         let residual: f64 = points
             .iter()
             .map(|&(x, y)| (y - fit.eval(x)) * (y - fit.eval(x)))
             .sum();
-        fit.r2 = 1.0 - residual / total;
+        fit.r2 = if total > 0.0 {
+            1.0 - residual / total
+        } else {
+            f64::NAN
+        };
     }
     Ok(fit)
 }
@@ -314,6 +420,18 @@ mod tests {
 
     fn close(a: f64, b: f64) -> bool {
         libm::fabs(a - b) <= 1e-9 * (1.0 + libm::fabs(b))
+    }
+
+    #[test]
+    fn clearing_a_cell_keeps_the_rest_of_its_row() {
+        let mut rows = vec![[11.0, f64::NAN], [12.0, 3.0]];
+        assert!(!clear_cell(&mut rows, 0, 1));
+        assert!(!clear_cell(&mut rows, 2, 0));
+        assert_eq!(rows.len(), 2);
+        assert!(clear_cell(&mut rows, 1, 1));
+        assert_eq!((rows.len(), rows[1][0]), (2, 12.0));
+        assert!(clear_cell(&mut rows, 1, 0));
+        assert_eq!(rows.len(), 1);
     }
 
     #[test]
@@ -329,6 +447,45 @@ mod tests {
     }
 
     #[test]
+    fn constant_data() {
+        let s = one_var(&[[0.1, f64::NAN]; 3]).unwrap();
+        assert_eq!((s.mean, s.sigma, s.sample), (0.1, 0.0, 0.0));
+        let flat: Vec<(f64, f64)> = (1..=5).map(|x| (x as f64, 7.0)).collect();
+        for model in Model::ALL {
+            let f = fit(model, &flat).unwrap();
+            assert!(f.r2.is_nan() && close(f.eval(9.0), 7.0));
+        }
+        let f = fit(Model::Quadratic, &flat).unwrap();
+        assert_eq!(f.coefficients, [0.0, 0.0, 7.0]);
+    }
+
+    #[test]
+    fn values_on_an_edge_are_in_the_bin_on_its_right() {
+        for k in 0..=8 {
+            let x: f64 = alloc::format!("1.{}", 50 + 5 * k).parse().unwrap();
+            assert_eq!(bin(x, 1.5, 0.05), f64::from(k));
+        }
+        assert_eq!(bin(1.699, 1.5, 0.05), 3.0);
+        assert_eq!(bin(149.0, 150.0, 5.0), -1.0);
+    }
+
+    #[test]
+    fn steep_growth_over_years() {
+        for (factor, power) in [(2.0, -606.0), (0.7, 314.0)] {
+            let points: Vec<(f64, f64)> = (0..6)
+                .map(|t| (2018.0 + t as f64, 100.0 * libm::pow(factor, t as f64)))
+                .collect();
+            let f = fit(Model::Exponential, &points).unwrap();
+            assert!(close(f.r2, 1.0) && close(f.eval(2021.0), points[3].1));
+            assert!(close(f.inverse(points[4].1).unwrap(), 2022.0));
+            assert_eq!(f.huge().unwrap().1, power);
+        }
+        let f = fit(Model::Power, &[(1.0, 1.0), (4.0, 2.0), (16.0, 4.0)]).unwrap();
+        assert!(f.inverse(-2.0).is_none() && close(f.inverse(2.0).unwrap(), 4.0));
+        assert!(f.huge().is_none());
+    }
+
+    #[test]
     fn fits() {
         let line: Vec<(f64, f64)> = (0..5).map(|x| (x as f64, 2.0 * x as f64 + 1.0)).collect();
         let f = fit(Model::Linear, &line).unwrap();
@@ -339,5 +496,24 @@ mod tests {
         let f = fit(Model::Exponential, &growth).unwrap();
         assert!(close(f.coefficients[0], 3.0) && close(f.coefficients[1], 0.5));
         assert_eq!(fit(Model::Power, &line).unwrap_err(), Error::XPositive);
+        let years = |f: fn(f64) -> f64| -> Vec<(f64, f64)> {
+            (2015..=2024)
+                .map(|x| (x as f64, f(x as f64 - 2020.0)))
+                .collect()
+        };
+        let f = fit(Model::Linear, &years(|t| 17e6 + 1e5 * t)).unwrap();
+        assert!(close(f.coefficients[0], 1e5) && close(f.eval(2030.0), 18e6));
+        let f = fit(Model::Quadratic, &years(|t| t * t + 3.0 * t + 5.0)).unwrap();
+        assert!(close(f.coefficients[0], 1.0) && close(f.coefficients[1], -4037.0));
+        assert!(close(f.coefficients[2], 4074345.0) && close(f.r2, 1.0));
+        let f = fit(Model::Quartic, &years(|t| t * t * t * t - t)).unwrap();
+        assert!(close(f.eval(2025.0), 620.0) && close(f.r2, 1.0));
+        let f = fit(Model::Exponential, &years(|t| 3.0 * libm::exp(0.02 * t))).unwrap();
+        assert!(close(f.eval(2025.0), 3.0 * libm::exp(0.1)));
+        let waves = [(4e-7, 1.0), (5e-7, 3.0), (6e-7, 5.0)];
+        assert!(close(
+            fit(Model::Linear, &waves).unwrap().coefficients[0],
+            2e7
+        ));
     }
 }

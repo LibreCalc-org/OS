@@ -530,6 +530,7 @@
       "Régression"
     ],
     "second": "N/Y",
+    "full": "Le tableau est plein : 100 lignes",
     "series": "Série",
     "invalid": "Nombre invalide",
     "one_var": [
@@ -562,11 +563,12 @@
     ],
     "errors": [
       "Aucune donnée dans cette série",
-      "Un effectif est négatif",
+      "N/Y négatif : lu comme Y, pas comme effectif",
       "Pas assez de points distincts",
       "Ce modèle demande x > 0",
       "Ce modèle demande y > 0",
-      "Valeurs Y requises : remplir la colonne N/Y"
+      "Valeurs Y requises : remplir la colonne N/Y",
+      "Trop de classes : choisir une largeur plus grande"
     ],
     "model": "Modèle",
     "models": [

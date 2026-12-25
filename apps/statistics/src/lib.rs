@@ -50,6 +50,8 @@ enum Graph {
 
 struct Analysis {
     one: Result<OneVar, Error>,
+    // A negative N/Y can't be a frequency: the statistics of X then count each value once.
+    counted: bool,
     weighted: Vec<(f64, f64)>,
     points: Vec<(f64, f64)>,
     two: Result<TwoVar, Error>,
@@ -59,14 +61,21 @@ struct Analysis {
 impl Analysis {
     fn of(rows: &[[f64; 2]], model: Model) -> Self {
         let points = analysis::points(rows);
-        let one = analysis::one_var(rows);
+        let mut one = analysis::one_var(rows);
+        let mut weighted = analysis::weighted(rows);
+        let counted = !matches!(one, Err(Error::Frequency));
+        if !counted {
+            let alone: Vec<[f64; 2]> = rows.iter().map(|row| [row[0], f64::NAN]).collect();
+            (one, weighted) = (analysis::one_var(&alone), analysis::weighted(&alone));
+        }
         let mut fit = analysis::fit(model, &points);
         if matches!(fit, Err(Error::Empty)) && one.is_ok() {
             fit = Err(Error::NoY);
         }
         Analysis {
             one,
-            weighted: analysis::weighted(rows).unwrap_or_default(),
+            counted,
+            weighted: weighted.unwrap_or_default(),
             two: analysis::two_var(&points),
             fit,
             points,
@@ -85,11 +94,12 @@ struct App {
     top: usize,
     edit: Option<String>,
     invalid: bool,
+    full: bool,
     graph: Graph,
     trace: usize,
     bins: [Option<f64>; 2],
     form: [String; 2],
-    form_error: bool,
+    form_error: Option<&'static str>,
     predict: [String; 2],
     menu: Menu,
 }
@@ -110,11 +120,12 @@ fn main() -> u32 {
         top: 0,
         edit: None,
         invalid: false,
+        full: false,
         graph: Graph::Histogram,
         trace: 0,
         bins: [None; 2],
         form: Default::default(),
-        form_error: false,
+        form_error: None,
         predict: Default::default(),
         menu: Menu::None,
     };
@@ -149,6 +160,7 @@ impl App {
     fn select(&mut self, series: usize) {
         self.selected = series;
         self.column = series * 2 + self.column % 2;
+        self.row = self.row.min(self.last_row(self.column));
         self.trace = 0;
     }
 
@@ -213,14 +225,21 @@ impl App {
         self.series[column / 2].len().min(ROWS - 1)
     }
 
+    fn is_full(&self) -> bool {
+        self.full && self.edit.is_none() && self.row + 1 == ROWS
+    }
+
     fn commit(&mut self) -> bool {
         let Some(text) = self.edit.take() else {
             return true;
         };
         let (rows, side) = (&mut self.series[self.column / 2], self.column % 2);
+        if text == cell_text(rows.get(self.row).map_or(f64::NAN, |row| row[side])) {
+            return true;
+        }
+        self.full = self.row + 1 == ROWS;
         if text.trim().is_empty() {
-            if self.row < rows.len() {
-                rows.remove(self.row);
+            if analysis::clear_cell(rows, self.row, side) {
                 self.changed();
             }
             return true;
@@ -254,7 +273,7 @@ impl App {
                 Some(_) => self.invalid = false,
                 None => self.tabs.active = false,
             }
-        } else if ui.take(Key::OK) || ui.take(Key::EXE) {
+        } else if ui.take(Key::OK) || ui.take(Key::EXE) && !self.is_full() {
             if self.edit.is_none() {
                 self.edit = Some(cell_text(current));
             } else if self.commit() {
@@ -271,7 +290,8 @@ impl App {
                 text.clear();
             } else {
                 let functions = [
-                    "sin(", "cos(", "tan(", "ln(", "log(", "exp(", "root(", "10^",
+                    "arcsin(", "arccos(", "arctan(", "sin(", "cos(", "tan(", "ln(", "log(", "exp(",
+                    "root(", "10^",
                 ];
                 match functions.iter().find(|f| text.ends_with(*f)) {
                     Some(f) => text.truncate(text.len() - f.len()),
@@ -287,6 +307,7 @@ impl App {
                 return;
             }
             self.invalid = false;
+            self.full &= matches!(arrow, Key::Down);
             match arrow {
                 Key::Up if self.row == 0 => self.tabs.active = false,
                 Key::Up => self.row -= 1,
@@ -297,7 +318,8 @@ impl App {
             self.row = self.row.min(self.last_row(self.column));
             self.selected = self.column / 2;
         } else {
-            while let Some(typed) = ui.typed(InputMode::Math) {
+            // Typing goes on in the next row, and the last one has none: it would be overwritten.
+            while let Some(typed) = ui.typed(InputMode::Math).filter(|_| !self.is_full()) {
                 self.edit.get_or_insert_default().push_str(typed);
                 self.invalid = false;
             }
@@ -455,6 +477,13 @@ impl App {
                             .color(RED_500);
                     }
                 });
+        } else if self.is_full() {
+            let secondary = theme.secondary;
+            ui.row().padding(12, 4).show(|ui| {
+                ui.text(s.t("statistics.full"))
+                    .font(Font::Small)
+                    .color(secondary);
+            });
         }
     }
 
@@ -473,6 +502,7 @@ impl App {
             Ok(one) => one,
             Err(error) => return message(ui, s, error),
         };
+        let counted = analysis.counted;
         let mut rows: Vec<(&str, f64)> = s
             .list("statistics.one_var")
             .iter()
@@ -504,6 +534,14 @@ impl App {
             .padding(8, 0)
             .gap(1)
             .show(|ui| {
+                if !counted {
+                    let secondary = ui.theme.secondary;
+                    ui.row().padding(8, 2).show(|ui| {
+                        ui.text(s.list("statistics.errors")[Error::Frequency as usize])
+                            .font(Font::Small)
+                            .color(secondary);
+                    });
+                }
                 for (label, value) in rows {
                     value_row(ui, label, value);
                 }
@@ -544,8 +582,17 @@ impl App {
                     Ok(fit) => fit,
                     Err(error) => return message(ui, s, *error),
                 };
-                for (letter, &value) in ["a", "b", "c", "d", "e"].iter().zip(&fit.coefficients) {
-                    value_row(ui, letter, value);
+                for (index, letter) in ["a", "b", "c", "d", "e"].iter().enumerate() {
+                    let Some(&value) = fit.coefficients.get(index) else {
+                        break;
+                    };
+                    match fit.huge().filter(|_| index == 0) {
+                        Some((digits, power)) => {
+                            let text = format!("{}E{power}", show(digits, 6));
+                            text_row(ui, letter, &text);
+                        }
+                        None => value_row(ui, letter, value),
+                    }
                 }
                 if let Some(r) = fit.r {
                     value_row(ui, "r", r);
@@ -582,7 +629,7 @@ impl App {
     }
 
     fn hints(&self, ui: &mut Ui, s: Lang) {
-        if self.tabs.selected == 0 && self.edit.is_some() {
+        if self.tabs.selected == 0 && (self.edit.is_some() || self.is_full()) {
             return;
         }
         let t = |key| s.t(key);
@@ -631,7 +678,7 @@ impl App {
                         Some(_) => {
                             let count = if rows.is_empty() { 10 } else { rows.len() };
                             self.form = [String::new(), format!("{count}")];
-                            (self.menu, self.form_error) = (Menu::Fill, false);
+                            (self.menu, self.form_error) = (Menu::Fill, None);
                             // Forms open from screens with nothing focusable: their first field is 0.
                             ui.set_focus(0);
                         }
@@ -653,8 +700,9 @@ impl App {
                     match picked {
                         Some(3) => {
                             let [start, width] = graphs::bins(self);
-                            self.form = [show(start, 6), show(width, 6)];
-                            (self.menu, self.form_error) = (Menu::Bins, false);
+                            let start = self.bins[0].unwrap_or(start);
+                            self.form = [show(start, 14), show(width, 14)];
+                            (self.menu, self.form_error) = (Menu::Bins, None);
                             ui.set_focus(0);
                         }
                         Some(index) => {
@@ -694,15 +742,21 @@ impl App {
                 if let Some(confirmed) = self.form(ui, s, s.list("statistics.graphs")[3], labels) {
                     let start = value_of(&self.form[0], angle());
                     let width = value_of(&self.form[1], angle()).filter(|&w| w > 0.0);
+                    let too_many = |&width: &f64| {
+                        let one = self.analysis[self.selected].one;
+                        one.is_ok_and(|one| !graphs::fits(one.min, one.max, width))
+                    };
                     if !confirmed {
                         self.menu = Menu::None;
+                    } else if width.filter(too_many).is_some() {
+                        self.form_error = Some(s.list("statistics.errors")[Error::Bins as usize]);
                     } else if width.is_some() && (start.is_some() || self.form[0].trim().is_empty())
                     {
                         (self.bins, self.menu) = ([start, width], Menu::None);
                     } else if self.form[1].trim().is_empty() {
                         (self.bins, self.menu) = ([None; 2], Menu::None);
                     } else {
-                        self.form_error = true;
+                        self.form_error = Some(s.t("statistics.invalid"));
                     }
                 }
             }
@@ -733,14 +787,14 @@ impl App {
                         .on_change(|text| form[field] = text);
                 }
                 let (note, color) = match error {
-                    true => (s.t("statistics.invalid"), RED_500),
-                    false => (s.t("statistics.form_hint"), secondary),
+                    Some(error) => (error, RED_500),
+                    None => (s.t("statistics.form_hint"), secondary),
                 };
                 ui.text(note).font(Font::Small).color(color);
             });
         ui.theme.surface = surface;
         if answer == Some(true) {
-            self.form_error = false;
+            self.form_error = None;
         }
         answer
     }
@@ -755,13 +809,14 @@ impl App {
         };
         let count = value_of(&self.form[1], angle()).filter(|&c| (1.0..=ROWS as f64).contains(&c));
         let (Ok(expr), Some(count)) = (parse(&self.form[0], &names, angle()), count) else {
-            self.form_error = true;
+            self.form_error = Some(Lang::current().t("statistics.invalid"));
             return false;
         };
         let (rows, side) = (&mut self.series[self.column / 2], self.column % 2);
         for index in 0..count as usize {
             let x = rows.get(index).map_or(f64::NAN, |row| row[0]);
             let value = expr.eval(&[index as f64 + 1.0, x]);
+            let value = if value.is_finite() { value } else { f64::NAN };
             match rows.get_mut(index) {
                 Some(row) => row[side] = value,
                 None => {
@@ -789,7 +844,10 @@ fn fitted(value: f64) -> String {
 }
 
 fn value_row(ui: &mut Ui, label: &str, value: f64) {
-    let text = show(value, 6);
+    text_row(ui, label, &show(value, 6));
+}
+
+fn text_row(ui: &mut Ui, label: &str, text: &str) {
     let response = ui
         .row()
         .focusable()
@@ -800,10 +858,10 @@ fn value_row(ui: &mut Ui, label: &str, value: f64) {
         .show(|ui| {
             ui.text(label).font(Font::Small);
             ui.spacer();
-            ui.text(&text).font(Font::SmallStrong);
+            ui.text(text).font(Font::SmallStrong);
         });
     if response.focused && ui.take_copy() {
-        shared::copy(&text);
+        shared::copy(text);
     }
 }
 
