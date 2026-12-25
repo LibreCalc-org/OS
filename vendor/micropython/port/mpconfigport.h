@@ -39,6 +39,10 @@
 uint32_t lc_python_random_seed(void);
 #define MICROPY_PY_RANDOM_SEED_INIT_FUNC (lc_python_random_seed())
 
+// From Rust, for formatfloat.c and parsenum.c (see ../librecalc.patch).
+uint64_t lc_python_shortest(double value, int *digits, int *exponent);
+double lc_python_decimal(uint64_t mantissa, int exponent);
+
 // Modules whose code lives in extmod/ or shared/, which aren't vendored. port.c has its
 // own `time`.
 #define MICROPY_PY_SYS_STDFILES (0)

@@ -7,6 +7,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
+use librecalc_numeric::{Float, parse_float};
 use n0120_hardware::keyboard::Key;
 
 unsafe extern "C" {
@@ -249,6 +250,25 @@ unsafe extern "C" fn lc_kd_draw_string(
 ) {
     let text = String::from_utf8_lossy(unsafe { bytes(text, length) });
     canvas::draw_string(&text, x, y, color, background);
+}
+
+/// The shortest decimal digits that give back `value`, which is finite and positive: the first
+/// one is the units of `* 10^exponent`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lc_python_shortest(value: f64, digits: *mut i32, exponent: *mut i32) -> u64 {
+    let text = format!("{:e}", Float(value));
+    let (mantissa, power) = text.split_once('e').unwrap_or((&text, "0"));
+    let mantissa = mantissa.replace('.', "");
+    unsafe {
+        digits.write(mantissa.len() as i32);
+        exponent.write(power.parse().unwrap_or(0));
+    }
+    mantissa.parse().unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn lc_python_decimal(mantissa: u64, exponent: i32) -> f64 {
+    parse_float(&format!("{mantissa}e{exponent}")).unwrap_or(0.0)
 }
 
 // The maths functions compiler_builtins lacks.

@@ -1,0 +1,25 @@
+--- a/py/formatfloat.c
++++ b/py/formatfloat.c
+@@ -327,6 +327,11 @@
+     if (prec == MP_FLOAT_REPR_PREC) {
+         prec = MAX_MANTISSA_DIGITS;
+         max_exp_zeros = 16;
++        if (!fp_iszero(f)) { // LibreCalc: the shortest digits that give f back
++            int num_digits, exponent;
++            mp_large_float_uint_t shortest = lc_python_shortest(f, &num_digits, &exponent);
++            return buf - buf_entry + mp_format_mantissa(shortest, UINT64_MAX, buf, buf, num_digits, max_exp_zeros, 0, 0, exponent, fmt_flags);
++        }
+     }
+ 
+     // Precompute the exact decimal exponent of f, such that
+--- a/py/parsenum.c
++++ b/py/parsenum.c
+@@ -375,7 +375,7 @@
+     exp_val += exp_extra + trailing_zeros_intg;
+ 
+     // At this point, we just need to multiply the mantissa by its base 10 exponent.
+-    *res = (mp_float_t)mp_decimal_exp(mantissa, exp_val);
++    *res = lc_python_decimal(mantissa, exp_val); // LibreCalc: rounded correctly
+ 
+     return str;
+ }

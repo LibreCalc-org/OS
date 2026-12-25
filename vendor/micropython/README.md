@@ -6,7 +6,8 @@ contributors, MIT (see `LICENSE`). It is the Python app's interpreter, through t
 
 - `micropython_embed` is generated from MicroPython `v1.29.0`
   (`0fd6c573ea815774668bbb16b8e197c8822368b2`) by its embed port and `generate.mk`.
-  Don't edit it.
+  Don't edit it: `generate.mk` applies `librecalc.patch`, which has floats read and printed
+  exactly by `math/numeric`.
 - `port` is LibreCalc's: the configuration (`mpconfigport.h`), the HAL header, `port.c`
   (which runs the interpreter on its own 32 KiB stack, imports scripts from storage and
   replaces the C library functions that Rust's `compiler_builtins` lacks), `modules.c`
