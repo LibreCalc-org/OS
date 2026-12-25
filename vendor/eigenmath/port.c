@@ -11,7 +11,11 @@ extern struct atom **binding;
 extern struct atom **usrfunc;
 extern char *strbuf;
 extern jmp_buf jmpbuf;
+extern int tos;
+extern char *outbuf;
+extern int outbuf_length;
 void run(char *buf);
+void gc(void);
 
 // From Rust.
 size_t port_format_g(double value, char *out, size_t size);
@@ -280,9 +284,100 @@ int port_stack_low(void)
 	return (char *) __builtin_frame_address(0) < stack_limit;
 }
 
+int port_ready;
+
+// All bignums, newest first, linked through the unused word that malloc (libc.rs) leaves in front
+// of each block. Its lowest bit marks those gc() found in use.
+static uintptr_t bignums;
+int port_bignum_bytes;
+
+static uintptr_t *next_bignum(uintptr_t bignum)
+{
+	return (uintptr_t *) bignum - 1;
+}
+
+void *port_bignum(size_t size)
+{
+	void *p = malloc(size);
+	if (p == NULL)
+		exit(1);
+	*next_bignum((uintptr_t) p) = bignums;
+	bignums = (uintptr_t) p;
+	port_bignum_bytes += size;
+	return p;
+}
+
+void port_bignum_free(void *p)
+{
+	uintptr_t *link = &bignums;
+	while (*link != (uintptr_t) p)
+		link = next_bignum(*link);
+	*link = *next_bignum(*link);
+	free(p);
+}
+
+void port_bignum_keep(void *p)
+{
+	*next_bignum((uintptr_t) p) |= 1;
+}
+
+int port_bignum_sweep(void)
+{
+	int count = 0;
+	uintptr_t *link = &bignums;
+	while (*link) {
+		uintptr_t p = *link, next = *next_bignum(p);
+		if (next & 1) {
+			*next_bignum(p) = next & ~(uintptr_t) 1;
+			link = next_bignum(p);
+			count++;
+		} else {
+			*link = next;
+			free((void *) p);
+		}
+	}
+	port_bignum_bytes = 0;
+	return count;
+}
+
+struct port_buffer port_digits;
+
+void port_buffer(struct port_buffer *buffer, int size)
+{
+	if (size <= buffer->size)
+		return;
+	free(buffer->data);
+	buffer->size = 0;
+	buffer->data = malloc(size);
+	if (buffer->data == NULL)
+		exit(1);
+	buffer->size = size;
+}
+
+// The number of elements in `a` rows of `b`. More than this never fit in an app's memory.
+int port_times(int a, int b)
+{
+	if ((long long) a * b > 100000)
+		exit(1);
+	return a * b;
+}
+
 static void run_pending(void)
 {
 	run(pending);
+	// The app needs the memory to show the result.
+	tos = 0;
+	gc();
+	if (outbuf_length > 4000) {
+		free(outbuf);
+		outbuf = NULL;
+		outbuf_length = 0;
+	}
+	if (port_digits.size > 4000) {
+		free(port_digits.data);
+		port_digits.data = NULL;
+		port_digits.size = 0;
+	}
 }
 
 // Calls `function` with the stack pointer at `top`.
@@ -339,7 +434,10 @@ int eigenmath_eval(char *input, char *out, size_t out_size, char *stack_base, si
 	call_on_stack(run_pending, top);
 	output_length = 0;
 	out[0] = 0;
-	status = PORT_OK;
+	if (status != PORT_OK) {
+		*out_length = 0;
+		return status;
+	}
 
 	pending = input;
 	call_on_stack(run_pending, top);

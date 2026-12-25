@@ -24,6 +24,11 @@ calling app's globals page (`tools/shared_ram.ld`).
 - `main`, `printbuf` and `readfile` are removed: `port.c` provides them.
 - `eval_nib` also stops when the C stack runs low (`port_stack_low`). Eigenmath runs on
   its own 40 KiB stack.
+- Running out of memory no longer ends the process, so everything the failed evaluation held
+  is freed: `port.c` keeps a list of the bignums, and buffers in globals are never left
+  dangling.
+- Sizes of matrices are checked before they wrap around, and `minor` refuses column 0.
+- `factorial` multiplies one bignum instead of making an atom for every factor.
 
 ## Updating
 

@@ -944,8 +944,6 @@ alloc_block(void)
 	struct atom *p;
 
 	if (block_count == MAXBLOCKS) {
-		tos = 0;
-		gc(); // prep for next run
 		stopf("out of memory");
 	}
 
@@ -977,7 +975,7 @@ alloc_vector(int nrow)
 struct atom *
 alloc_matrix(int nrow, int ncol)
 {
-	struct atom *p = alloc_tensor(nrow * ncol);
+	struct atom *p = alloc_tensor(port_times(nrow, ncol));
 	p->u.tensor->ndim = 2;
 	p->u.tensor->dim[0] = nrow;
 	p->u.tensor->dim[1] = ncol;
@@ -1085,8 +1083,8 @@ char *
 mstr(uint32_t *u)
 {
 	int i, k, n, r;
-	static char *buf;
-	static int len;
+	char *buf;
+	int len;
 
 	// estimate string length
 
@@ -1098,12 +1096,9 @@ mstr(uint32_t *u)
 
 	n = 1000 * (n / 1000 + 1);
 
-	if (n > len) {
-		if (buf)
-			free(buf);
-		buf = alloc_mem(n);
-		len = n;
-	}
+	port_buffer(&port_digits, n);
+	buf = port_digits.data;
+	len = port_digits.size;
 
 	u = mcopy(u);
 
@@ -1473,7 +1468,7 @@ uint32_t *
 mnew(int n)
 {
 	uint32_t *u;
-	u = alloc_mem((n + 1) * sizeof (uint32_t));
+	u = port_bignum((n + 1) * sizeof (uint32_t));
 	bignum_count++;
 	*u = n;
 	return u + 1;
@@ -1482,7 +1477,7 @@ mnew(int n)
 void
 mfree(uint32_t *u)
 {
-	free(u - 1);
+	port_bignum_free(u - 1);
 	bignum_count--;
 }
 
@@ -4681,7 +4676,7 @@ d_tensor_tensor(struct atom *p1, struct atom *p2)
 	n = p1->u.tensor->nelem;
 	m = p2->u.tensor->nelem;
 
-	p3 = alloc_tensor(n * m);
+	p3 = alloc_tensor(port_times(n, m));
 
 	for (i = 0; i < n; i++) {
 		for (j = 0; j < m; j++) {
@@ -4993,10 +4988,10 @@ eval_eigenvec(struct atom *p1)
 			if (fabs(p1->u.tensor->elem[n * i + j]->u.d - p1->u.tensor->elem[n * j + i]->u.d) > 1e-10)
 				stopf("eigenvec");
 
-	if (D)
-		free(D);
-	if (Q)
-		free(Q);
+	free(D);
+	D = NULL;
+	free(Q);
+	Q = NULL;
 
 	D = alloc_mem(n * n * sizeof (double));
 	Q = alloc_mem(n * n * sizeof (double));
@@ -5853,6 +5848,7 @@ factorial(void)
 {
 	int i, n;
 	double m;
+	uint32_t *a, *b, *t;
 	struct atom *p1;
 
 	p1 = pop();
@@ -5860,11 +5856,18 @@ factorial(void)
 	if (isposint(p1)) {
 		push(p1);
 		n = pop_integer();
-		push_integer(1);
+		if (n > 5000)
+			stopf("factorial overflow");
+		a = mint(1);
+		b = mint(1);
 		for (i = 2; i <= n; i++) {
-			push_integer(i);
-			multiply();
+			b[0] = i;
+			t = mmul(a, b);
+			mfree(a);
+			a = t;
 		}
+		mfree(b);
+		push_bignum(MPLUS, a, mint(1));
 		return;
 	}
 
@@ -7086,7 +7089,7 @@ inner(void)
 	nrow = p1->u.tensor->nelem / ncol;
 	mcol = p2->u.tensor->nelem / mrow;
 
-	p3 = alloc_tensor(nrow * mcol);
+	p3 = alloc_tensor(port_times(nrow, mcol));
 
 	for (i = 0; i < nrow; i++) {
 		for (j = 0; j < mcol; j++) {
@@ -8698,7 +8701,7 @@ kronecker(void)
 	p = p2->u.tensor->dim[0];
 	q = p2->u.tensor->ndim == 1 ? 1 : p2->u.tensor->dim[1];
 
-	p3 = alloc_tensor(m * n * p * q);
+	p3 = alloc_tensor(port_times(port_times(m, n), port_times(p, q)));
 
 	// result matrix has (m * p) rows and (n * q) columns
 
@@ -9194,7 +9197,7 @@ eval_minor(struct atom *p1)
 	if (!istensor(p2) || p2->u.tensor->ndim != 2 || p2->u.tensor->dim[0] != p2->u.tensor->dim[1])
 		stopf("minor");
 
-	if (i < 1 || i > p2->u.tensor->dim[0] || j < 0 || j > p2->u.tensor->dim[1])
+	if (i < 1 || i > p2->u.tensor->dim[0] || j < 1 || j > p2->u.tensor->dim[1])
 		stopf("minor");
 
 	push(p2);
@@ -9224,7 +9227,7 @@ eval_minormatrix(struct atom *p1)
 	if (!istensor(p2) || p2->u.tensor->ndim != 2)
 		stopf("minormatrix: matrix expected");
 
-	if (i < 1 || i > p2->u.tensor->dim[0] || j < 0 || j > p2->u.tensor->dim[1])
+	if (i < 1 || i > p2->u.tensor->dim[0] || j < 1 || j > p2->u.tensor->dim[1])
 		stopf("minormatrix: index err");
 
 	push(p2);
@@ -10069,10 +10072,10 @@ nroots(void)
 
 	n = tos - h; // number of coeffs on stack
 
-	if (cr)
-		free(cr);
-	if (ci)
-		free(ci);
+	free(cr);
+	cr = NULL;
+	free(ci);
+	ci = NULL;
 
 	cr = alloc_mem(n * sizeof (double));
 	ci = alloc_mem(n * sizeof (double));
@@ -10431,7 +10434,7 @@ outer(void)
 	nrow = p1->u.tensor->nelem;
 	ncol = p2->u.tensor->nelem;
 
-	p3 = alloc_tensor(nrow * ncol);
+	p3 = alloc_tensor(port_times(nrow, ncol));
 
 	for (i = 0; i < nrow; i++)
 		for (j = 0; j < ncol; j++) {
@@ -14335,7 +14338,7 @@ promote_tensor(void)
 
 	// alloc
 
-	p3 = alloc_tensor(nelem1 * nelem2);
+	p3 = alloc_tensor(port_times(nelem1, nelem2));
 
 	// merge dimensions
 
@@ -14766,7 +14769,7 @@ eval_zero(struct atom *p1)
 		n = pop_integer();
 		if (n < 2)
 			stopf("zero: dim err");
-		m *= n;
+		m = port_times(m, n);
 		p1 = cdr(p1);
 	}
 
@@ -15728,8 +15731,9 @@ fmt(void)
 	m = 1000 * (n / 1000 + 1); // round up
 
 	if (m > fmt_buf_len) {
-		if (fmt_buf)
-			free(fmt_buf);
+		free(fmt_buf);
+		fmt_buf = NULL;
+		fmt_buf_len = 0;
 		fmt_buf = alloc_mem(m);
 		fmt_buf_len = m;
 	}
@@ -17037,7 +17041,7 @@ fmt_putw(uint32_t w)
 void
 gc_poll(void)
 {
-	if (fcount == 0 && alloc_count > MAXBLOCKS * BLOCKSIZE / 10)
+	if (fcount == 0 && (alloc_count > MAXBLOCKS * BLOCKSIZE / 10 || port_bignum_bytes > 32768))
 		gc();
 }
 
@@ -17077,13 +17081,21 @@ gc(void)
 	free_list = NULL;
 	free_count = 0;
 
-	for (i = 0; i < block_count; i++)
+	for (i = 0; i < block_count; i++) {
+		struct atom *other = free_list;
+		int others = free_count;
+
 		for (j = 0; j < BLOCKSIZE; j++) {
 
 			p = mem[i] + j;
 
-			if (p->tag == 0)
+			if (p->tag == 0) {
+				if (p->atomtype == RATIONAL) {
+					port_bignum_keep(p->u.q.a - 1);
+					port_bignum_keep(p->u.q.b - 1);
+				}
 				continue;
+			}
 
 			// still tagged so it's unused, put on free list
 
@@ -17097,8 +17109,6 @@ gc(void)
 				usym_count--;
 				break;
 			case RATIONAL:
-				mfree(p->u.q.a);
-				mfree(p->u.q.b);
 				break;
 			case STR:
 				if (p->u.str)
@@ -17119,6 +17129,17 @@ gc(void)
 			free_list = p;
 			free_count++;
 		}
+
+		// Between evaluations, memory without atoms goes back to the app.
+		if (tos == 0 && free_count - others == BLOCKSIZE) {
+			free_list = other;
+			free_count = others;
+			free(mem[i]);
+			mem[i--] = mem[--block_count];
+		}
+	}
+
+	bignum_count = port_bignum_sweep();
 }
 
 void
@@ -17342,9 +17363,10 @@ outbuf_puts(char *s)
 	m = 1000 * ((outbuf_index + len) / 1000 + 1); // m is a multiple of 1000
 
 	if (m > outbuf_length) {
-		outbuf = realloc(outbuf, m);
-		if (outbuf == NULL)
+		char *grown = realloc(outbuf, m);
+		if (grown == NULL)
 			exit(1);
+		outbuf = grown;
 		outbuf_length = m;
 	}
 
@@ -17364,9 +17386,10 @@ outbuf_putc(int c)
 	m = 1000 * ((outbuf_index + 1) / 1000 + 1); // m is a multiple of 1000
 
 	if (m > outbuf_length) {
-		outbuf = realloc(outbuf, m);
-		if (outbuf == NULL)
+		char *grown = realloc(outbuf, m);
+		if (grown == NULL)
 			exit(1);
+		outbuf = grown;
 		outbuf_length = m;
 	}
 
@@ -17718,7 +17741,8 @@ run(char *buf)
 	errorflag = 0;
 	breakflag = 0;
 
-	if (zero == NULL) {
+	if (!port_ready) {
+		zero = one = minusone = imaginaryunit = NULL;
 		srand((unsigned) time(NULL));
 		init_symbol_table();
 		push_bignum(MPLUS, mint(0), mint(1));
@@ -17733,6 +17757,7 @@ run(char *buf)
 		list(3);
 		imaginaryunit = pop();
 		run_init_script();
+		port_ready = 1;
 	}
 
 	run_buf(buf);
@@ -18352,8 +18377,9 @@ update_token_buf(char *a, char *b)
 	m = 1000 * (n / 1000 + 1); // m is a multiple of 1000
 
 	if (m > token_buf_len) {
-		if (token_buf)
-			free(token_buf);
+		free(token_buf);
+		token_buf = NULL;
+		token_buf_len = 0;
 		token_buf = alloc_mem(m);
 		token_buf_len = m;
 	}

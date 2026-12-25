@@ -10,7 +10,8 @@ use core::fmt::Write;
 use core::ptr::null_mut;
 use librecalc_numeric::{Float, parse_float};
 
-/// malloc() keeps the size in front of each block, because dealloc() needs the layout.
+/// malloc() keeps the size in front of each block, because dealloc() needs the layout. The word
+/// after the size is unused, except by port.c for its list of bignums.
 const HEADER: usize = 8;
 
 fn layout(size: usize) -> Option<Layout> {

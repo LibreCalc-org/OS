@@ -109,5 +109,18 @@ double ldexp(double x, int exponent);
 void printbuf(char *s, int color);
 char *readfile(char *filename);
 int port_stack_low(void);
+extern int port_ready;
+extern int port_bignum_bytes;
+void *port_bignum(size_t size);
+void port_bignum_free(void *p);
+void port_bignum_keep(void *p);
+int port_bignum_sweep(void);
+struct port_buffer {
+	char *data;
+	int size;
+};
+extern struct port_buffer port_digits;
+void port_buffer(struct port_buffer *buffer, int size);
+int port_times(int a, int b);
 
 #endif
