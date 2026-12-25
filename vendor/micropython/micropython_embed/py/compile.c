@@ -2811,6 +2811,7 @@ static const compile_function_t compile_function[] = {
 };
 
 static void compile_node(compiler_t *comp, mp_parse_node_t pn) {
+    mp_cstack_check(); // LibreCalc: deeply nested expressions
     if (MP_PARSE_NODE_IS_NULL(pn)) {
         // pass
     } else if (MP_PARSE_NODE_IS_SMALL_INT(pn)) {

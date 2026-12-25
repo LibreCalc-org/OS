@@ -222,6 +222,7 @@ mp_obj_t mp_obj_equal_not_equal(mp_binary_op_t op, mp_obj_t o1, mp_obj_t o2) {
     mp_obj_t local_true = (op == MP_BINARY_OP_NOT_EQUAL) ? mp_const_false : mp_const_true;
     mp_obj_t local_false = (op == MP_BINARY_OP_NOT_EQUAL) ? mp_const_true : mp_const_false;
     int pass_number = 0;
+    mp_cstack_check(); // LibreCalc: deeply nested tuples and lists
 
     // Shortcut for very common cases
     if (o1 == o2 &&

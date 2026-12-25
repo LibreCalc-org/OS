@@ -161,8 +161,9 @@ extern "C" fn lc_python_sleep_us(microseconds: u32) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn lc_ion_keydown(key: i32) -> i32 {
-    i32::from(keys_now() >> key & 1 != 0)
+extern "C" fn lc_python_keys() -> u64 {
+    show_output();
+    keys_now()
 }
 
 fn script_name(name: *const u8, length: usize) -> String {

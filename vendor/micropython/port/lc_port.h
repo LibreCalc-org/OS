@@ -7,7 +7,7 @@
 uint64_t lc_python_uptime_us(void);
 void lc_python_sleep_us(uint32_t microseconds);
 void lc_python_poll(void);
-int lc_ion_keydown(int key);
+uint64_t lc_python_keys(void);
 
 // kandinsky: canvas coordinates, from the top left of the 320 × 222 area.
 void lc_kd_fill_rect(int x, int y, int width, int height, uint16_t color);
@@ -41,6 +41,7 @@ void lc_plot_show(const lc_plot *plot);
 uint16_t lc_color_from(mp_obj_t color, mp_float_t scale);
 mp_obj_t lc_rgb_tuple(uint16_t pixel);
 
+void lc_ion_reset_state(void);
 void lc_turtle_reset_state(void);
 void lc_pyplot_reset_state(void);
 
