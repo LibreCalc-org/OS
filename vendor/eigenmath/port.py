@@ -301,6 +301,14 @@ replace(
     '"-x / (2 b (a + b x^2)) + arctan(sqrt(b/a) x) sqrt(b/a) / (2 b^2)"',
 )
 
+# `*` and `^` typed by the user are those of matrices. Eigenmath's own code still multiplies and
+# raises element by element, through multiply_factors() and power().
+replace(
+    "\t\tevalg();\n\t\tp1 = cdr(p1);\n\t}\n\tmultiply_factors(tos - h);\n\texpanding++;\n",
+    "\t\tevalg();\n\t\tp1 = cdr(p1);\n\t}\n\tport_matrix_product(h);\n\tmultiply_factors(tos - h);\n\texpanding++;\n",
+)
+replace("\tswap();\n\n\tpower();\n\n\texpanding++;\n", "\tswap();\n\n\tport_matrix_power();\n\n\texpanding++;\n")
+
 source += '\n#include "port_atoms.h"\n'
 
 sys.stdout.write(source)

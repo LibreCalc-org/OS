@@ -310,3 +310,84 @@ port_polar(struct atom *p, struct atom *c)
 		add_terms(tos - h);
 	return 1;
 }
+
+// Replaces the matrices among the factors from `h` by their product, in order.
+void
+port_matrix_product(int h)
+{
+	int i, first = -1;
+	for (i = h; i < tos; i++) {
+		if (!istensor(stack[i]))
+			continue;
+		if (first < 0) {
+			first = i;
+			continue;
+		}
+		push(stack[first]);
+		push(stack[i]);
+		inner();
+		stack[first] = pop();
+		slice(i, 1);
+		i--;
+		if (!istensor(stack[first]))
+			first = -1; // two vectors give a number
+	}
+}
+
+void
+port_matrix_power(void)
+{
+	int n;
+	struct atom *EXPO = pop(), *BASE = pop();
+
+	if (!istensor(BASE) || istensor(EXPO)) {
+		push(BASE);
+		push(EXPO);
+		power();
+		return;
+	}
+
+	if (!issquarematrix(BASE))
+		stopf("power: square matrix expected");
+	if (!isinteger(EXPO) && !(isdouble(EXPO) && floor(EXPO->u.d) == EXPO->u.d))
+		stopf("power of a matrix: integer expected");
+
+	push(EXPO);
+	n = pop_integer();
+	push(BASE);
+	if (n < 0) {
+		inv();
+		n = -n;
+	}
+	if (n == 0) {
+		pop();
+		push_integer(BASE->u.tensor->dim[0]);
+		list(1);
+		push_symbol(UNIT);
+		swap();
+		cons();
+		eval_unit(pop());
+		return;
+	}
+
+	// Below the result so far: the base, squared for every bit of n.
+	dupl();
+	n--;
+	while (n > 0) {
+		port_poll(1);
+		if (n & 1) {
+			push(stack[tos - 2]);
+			inner();
+		}
+		n >>= 1;
+		if (n > 0) {
+			push(stack[tos - 2]);
+			push(stack[tos - 3]);
+			inner();
+			stack[tos - 3] = stack[tos - 1];
+			pop();
+		}
+	}
+	swap();
+	pop();
+}

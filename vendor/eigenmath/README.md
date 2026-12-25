@@ -39,6 +39,8 @@ calling app's globals page (`tools/shared_ram.ld`).
 - `nroots` uses LibreCalc's own root finder (`port_roots`).
 - `gcd`, `lcm`, `arg`, `mag`, `arccosh` and `tan` give the right result, or an error, for every
   number; fractions of large integers no longer overflow.
+- `*` and `^` typed by the user multiply and raise matrices (`port_matrix_product`,
+  `port_matrix_power`); `hadamard` still multiplies element by element.
 - `sum` and `prod` accept empty ranges, and leave their index as it was after an error.
 - Two wrong entries of the table of integrals are corrected.
 

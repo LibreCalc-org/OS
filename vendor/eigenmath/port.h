@@ -136,6 +136,8 @@ int port_polar(struct atom *p, struct atom *c);
 void port_unit(struct atom *EXPO);
 void port_arctan_tan(struct atom *x);
 void port_principal(void);
+void port_matrix_product(int h);
+void port_matrix_power(void);
 void port_save_symbol(struct atom *p);
 void port_restore_symbol(void);
 void port_restore_symbols(void);

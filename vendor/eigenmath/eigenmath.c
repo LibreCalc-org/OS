@@ -9411,6 +9411,7 @@ eval_multiply(struct atom *p1)
 		evalg();
 		p1 = cdr(p1);
 	}
+	port_matrix_product(h);
 	multiply_factors(tos - h);
 	expanding++;
 }
@@ -10407,7 +10408,7 @@ eval_power(struct atom *p1)
 		evalg();
 	swap();
 
-	power();
+	port_matrix_power();
 
 	expanding++;
 }

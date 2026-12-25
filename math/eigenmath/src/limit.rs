@@ -2,19 +2,21 @@
 
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 use librecalc_math::{AngleMode, MathErr};
 use librecalc_numeric as numeric;
 
 use crate::cas::run;
-use crate::syntax::{Limit, Point, from_eigenmath};
+use crate::syntax::{Limit, Point, bound};
 
 const MAX_ORDER: usize = 6;
 
 #[derive(PartialEq)]
 enum Estimate {
-    Value(f64),
+    Value(f64, f64),
     Infinite(&'static str),
     Diverges,
+    Undefined,
     Unknown,
 }
 
@@ -26,33 +28,44 @@ enum Outcome {
 
 pub fn evaluate(limit: &Limit, angle: AngleMode) -> Result<String, MathErr> {
     let estimate = estimate(limit, angle);
+    let (f, x) = (&limit.function, bound(&limit.variable));
     let lhopital = match &limit.point {
         Point::Finite { eigenmath, .. } => {
-            if let Some(value) = direct(&limit.function, &limit.variable, eigenmath) {
-                // floor(x) at 1 is defined, but has no limit.
-                return if estimate == Estimate::Diverges {
-                    Err(MathErr::DomainError)
-                } else {
-                    Ok(value)
+            if let Some(value) = direct(f, &x, eigenmath) {
+                // A step at the point: floor(x) at 1 is defined, but has no limit, and sign(x)^2
+                // at 0 has another one than its value.
+                let steps = [
+                    "floor", "ceil", "sign", "sgn", "round", "frac", "mod", "abs",
+                ];
+                return match estimate {
+                    Estimate::Diverges => Err(MathErr::DomainError),
+                    Estimate::Value(near, error)
+                        if steps.iter().any(|step| limit.calcul.contains(step))
+                            && decimal("lclimv").is_some_and(|at| (near - at).abs() > 1e-6) =>
+                    {
+                        Ok(decimals(near, error))
+                    }
+                    _ => Ok(value),
                 };
             }
-            lhopital(&limit.function, &limit.variable, eigenmath, false)
+            lhopital(f, &x, eigenmath, false)
         }
         Point::Infinity { negative } => {
             let sign = if *negative { "-" } else { "" };
-            let (f, x) = (&limit.function, &limit.variable);
             run(&format!("lclimg = eval(({f}),{x},{sign}1/lclimt)"))
                 .ok()
                 .and_then(|_| lhopital("lclimg", "lclimt", "0", true))
         }
     };
+    let finite = matches!(limit.point, Point::Finite { .. });
     match (lhopital, estimate) {
         (Some(Outcome::Infinite(infinity)), _) => Ok(infinity.to_string()),
-        (Some(Outcome::Undefined), _) | (Some(Outcome::Finite(_)), Estimate::Diverges) => {
+        (Some(Outcome::Undefined), _) => Err(MathErr::DomainError), // 1/x at 0
+        (Some(Outcome::Finite(_)), Estimate::Diverges) if finite => {
             Err(MathErr::DomainError) // |x|/x at 0
         }
         (Some(Outcome::Finite(value)), _) => Ok(value),
-        (None, Estimate::Value(value)) => Ok(numeric::format(value, 6)),
+        (None, Estimate::Value(value, error)) => Ok(decimals(value, error)),
         (None, Estimate::Infinite(infinity)) => Ok(infinity.to_string()),
         (None, _) => Err(MathErr::DomainError),
     }
@@ -63,7 +76,21 @@ fn direct(f: &str, x: &str, a: &str) -> Option<String> {
     if !defined("lclimv") {
         return None;
     }
-    run("eval(lclimv)").ok().map(|value| from_eigenmath(&value)) // a bare name prints "name = value"
+    run("eval(lclimv)").ok() // a bare name prints "name = value"
+}
+
+fn decimal(expression: &str) -> Option<f64> {
+    let text = run(&format!("float(eval({expression}))")).ok()?;
+    numeric::parse_float(&text.replace(" 10^", "e").replace(['(', ')'], "")).ok()
+}
+
+/// Also for sin(1)^2 + cos(1)^2 - 1, which Eigenmath doesn't simplify.
+fn is_zero(name: &str) -> Option<bool> {
+    let value = run(&format!("eval({name})")).ok()?;
+    let rational = value
+        .bytes()
+        .all(|c| c.is_ascii_digit() || c == b'/' || c == b'-');
+    Some(value == "0" || !rational && decimal(name).is_some_and(|value| value.abs() < 1e-14))
 }
 
 fn defined(name: &str) -> bool {
@@ -101,19 +128,17 @@ fn lhopital(f: &str, x: &str, a: &str, one_sided: bool) -> Option<Outcome> {
         if !defined("lclimp") || !defined("lclimq") {
             return None;
         }
-        if m.is_none() && run("eval(lclimp)").ok()? != "0" {
+        if m.is_none() && !is_zero("lclimp")? {
             m = Some(k);
             run("lclimm = lclimp").ok()?;
         }
-        if n.is_none() && run("eval(lclimq)").ok()? != "0" {
+        if n.is_none() && !is_zero("lclimq")? {
             n = Some(k);
         }
         match (m, n) {
             (None, Some(_)) => return Some(Outcome::Finite("0".to_string())),
             (Some(m), Some(n)) if m == n => {
-                return run("lclimp/lclimq")
-                    .ok()
-                    .map(|value| Outcome::Finite(from_eigenmath(&value)));
+                return run("lclimp/lclimq").ok().map(Outcome::Finite);
             }
             (Some(m), Some(n)) => {
                 // Near a, f behaves like c (x - a)^(m - n): its sides have opposite signs when
@@ -144,67 +169,179 @@ fn estimate(limit: &Limit, angle: AngleMode) -> Estimate {
         AngleMode::Grad => numeric::Angle::Grad,
     };
     let variables = [limit.variable.as_str()];
-    let names = numeric::Names::variables(&variables);
+    let mut names = numeric::Names::variables(&variables);
+    names.constant = Some(&decimal);
     let Ok(f) = numeric::parse(&limit.calcul, &names, angle) else {
         return Estimate::Unknown;
     };
     let f = |x: f64| f.eval(&[x]);
-    if let Point::Infinity { negative } = limit.point {
-        if let Some(infinity) = unbounded(|x| f(if negative { -x } else { x })) {
-            return Estimate::Infinite(infinity);
+    let a = match &limit.point {
+        Point::Infinity { negative } => {
+            let sign = if *negative { -1.0 } else { 1.0 };
+            // Near enough that √(x² + x) - x still has digits left.
+            let near = approach(
+                |step, spread| f(sign * libm::pow(10.0, step as f64 + 1.0) * spread),
+                7,
+            );
+            if matches!(near, Estimate::Value(..)) {
+                return near;
+            }
+            // 10, 10², 10⁴, ..., 10²⁵⁶: 1/ln(x) halves each time.
+            return approach(
+                |step, spread| f(sign * libm::pow(10.0, libm::scalbn(1.0, step as i32)) * spread),
+                9,
+            );
         }
-    }
-    let sample = |h: f64| -> Option<(f64, f64)> {
-        let (value, gap) = match &limit.point {
-            Point::Finite { calcul, .. } => {
-                let a = numeric::value_of(calcul, numeric::Angle::from_setting(angle as u32))?;
-                let (left, right) = (f(a - h), f(a + h));
-                ((left + right) / 2.0, (right - left).abs())
-            }
-            Point::Infinity { negative } => {
-                let x = if *negative { -1.0 / h } else { 1.0 / h };
-                (2.0 * f(2.0 * x) - f(x), 0.0) // Richardson extrapolation
-            }
-        };
-        (value.is_finite() && gap.is_finite()).then_some((value, gap))
+        Point::Finite { eigenmath } => match decimal(eigenmath) {
+            Some(a) => a,
+            None => return Estimate::Unknown,
+        },
     };
-    let (Some((coarse, coarse_gap)), Some((fine, fine_gap))) = (sample(1e-3), sample(1e-5)) else {
-        return Estimate::Unknown;
+    let near = a.abs().max(1.0);
+    let side = |sign: f64| {
+        approach(
+            |step, spread| f(a + sign * near * spread * libm::pow(10.0, -1.0 - step as f64)),
+            6,
+        )
     };
-    let scale = fine.abs().max(1.0);
-    // The gap of a continuous f shrinks with h; a jump's doesn't.
-    let jump = fine_gap > 1e-3 * scale && fine_gap > coarse_gap / 10.0;
-    // A large value isn't a blow-up by itself: 1/x² at 0 is 10⁶ at h = 10⁻³ but 10¹⁰ at 10⁻⁵.
-    if jump || (fine - coarse).abs() > 1e-2 * scale {
-        return Estimate::Diverges;
+    match (side(-1.0), side(1.0)) {
+        (Estimate::Value(left, a), Estimate::Value(right, b)) => {
+            if (left - right).abs() <= 1e-5 * left.abs().max(1.0) {
+                let value = (left + right) / 2.0;
+                Estimate::Value(value, a.max(b).max((left - right).abs()))
+            } else {
+                Estimate::Diverges
+            }
+        }
+        (Estimate::Infinite(left), Estimate::Infinite(right)) if left == right => {
+            Estimate::Infinite(left)
+        }
+        (Estimate::Infinite(_), Estimate::Infinite(_) | Estimate::Value(..))
+        | (Estimate::Value(..), Estimate::Infinite(_))
+        | (Estimate::Diverges, _)
+        | (_, Estimate::Diverges) => Estimate::Diverges,
+        // Defined on one side only, like √x at 0.
+        (Estimate::Undefined, side) | (side, Estimate::Undefined) => side,
+        _ => Estimate::Unknown,
     }
-    Estimate::Value(if fine.abs() < 1e-5 { 0.0 } else { fine })
 }
 
-fn unbounded(f: impl Fn(f64) -> f64) -> Option<&'static str> {
-    // f at 10², 10⁴, ..., 10³² must keep growing by steps that don't shrink, as ln(x) does and
-    // arctan(x) doesn't, or overflow like exp(x).
-    let mut values = [0.0f64; 5];
-    let (mut count, mut x) = (0, 10.0);
-    while count < values.len() && !values[count.max(1) - 1].is_infinite() {
-        x *= x;
-        values[count] = f(x);
-        count += 1;
+/// What f tends to over `steps` steps towards a point or infinity. At each one it is taken at
+/// four unrelated places, `spread` times as far, so that no oscillation goes unnoticed.
+fn approach(f: impl Fn(usize, f64) -> f64, steps: usize) -> Estimate {
+    let mut rows: Vec<[f64; 4]> = Vec::new();
+    for step in 0..steps {
+        let row =
+            [1.0297186413, 1.3716958347, 1.7320508076, 2.2360679775].map(|spread| f(step, spread));
+        if row.iter().any(|value| value.is_nan()) {
+            if rows.is_empty() {
+                continue;
+            }
+            break;
+        }
+        rows.push(row);
     }
-    let values = &values[..count];
-    let last = values[count - 1];
-    let rising = if count == 1 {
-        last > 0.0
-    } else {
-        last > values[0]
-    };
-    let toward = |a: f64, b: f64| if rising { b > a } else { b < a };
-    if values.iter().any(|v| v.is_nan()) || !values.windows(2).all(|w| toward(w[0], w[1])) {
-        return None;
+    if rows.is_empty() {
+        return Estimate::Undefined;
     }
-    let steady = || {
-        let step = |i: usize| (values[i + 1] - values[i]).abs();
-        step(3) >= step(2) / 2.0
+    let infinity = |positive| Estimate::Infinite(if positive { "∞" } else { "-∞" });
+    for positive in [true, false] {
+        let end = if positive {
+            f64::INFINITY
+        } else {
+            f64::NEG_INFINITY
+        };
+        if rows.iter().any(|row| *row == [end; 4]) {
+            return infinity(positive);
+        }
+    }
+    rows.retain(|row| row.iter().all(|value| value.is_finite()));
+    if rows.len() < 4 {
+        return Estimate::Unknown;
+    }
+    let last = &rows[rows.len() - 4..];
+    let steps = [0, 1, 2].map(|step| last[step + 1][0] - last[step][0]);
+    let grows = |sign: f64| {
+        steps.iter().all(|step| step * sign > 0.0)
+            && steps.windows(2).all(|pair| pair[1] / pair[0] > 0.9)
+            && last[3][0] * sign > 0.0
+            && last[3].iter().all(|value| value * sign > last[2][0] * sign)
     };
-    (last.is_infinite() || (count == 5 && steady())).then_some(if rising { "∞" } else { "-∞" })
+    for sign in [1.0, -1.0] {
+        if grows(sign) {
+            return infinity(sign > 0.0);
+        }
+    }
+    let size = last[3]
+        .iter()
+        .fold(1.0f64, |size, value| size.max(value.abs()));
+    let spreads = [0, 1, 2, 3].map(|step| {
+        let row = &last[step];
+        row.iter().fold(f64::MIN, |a, &b| a.max(b)) - row.iter().fold(f64::MAX, |a, &b| a.min(b))
+    });
+    if spreads.iter().all(|spread| *spread > 1e-3 * size) && spreads[3] > spreads[0] / 2.0 {
+        return Estimate::Diverges;
+    }
+    let (value, error) = settled(rows.iter().map(|row| row[0]).collect());
+    if error > 1e-7 * size || spreads[3] > spreads[1].max(1e-7 * size) {
+        return Estimate::Unknown;
+    }
+    Estimate::Value(if value.abs() < 1e-7 { 0.0 } else { value }, error)
+}
+
+fn decimals(value: f64, error: f64) -> String {
+    let digits = -libm::log10(error / value.abs()) - 1.0;
+    numeric::format(value, digits.clamp(6.0, 10.0) as usize)
+}
+
+/// The limit of a sequence that nears it by steps with a steady ratio (Aitken's method, repeated),
+/// and about how far off it may be.
+fn settled(mut values: Vec<f64>) -> (f64, f64) {
+    let mut best = (0.0, f64::INFINITY);
+    while let [.., before, last] = values[..] {
+        let error = (last - before).abs();
+        if error <= best.1 {
+            best = (last, error);
+        }
+        values = values
+            .windows(3)
+            .map(|v| {
+                let (first, second) = (v[1] - v[0], v[2] - v[1]);
+                let bend = second - first;
+                if bend.abs() <= 1e-13 * v[2].abs().max(1e-300) {
+                    v[2]
+                } else {
+                    v[2] - second * second / bend
+                }
+            })
+            .collect();
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at_infinity(f: impl Fn(f64) -> f64) -> Estimate {
+        approach(
+            |step, spread| f(libm::pow(10.0, libm::scalbn(1.0, step as i32)) * spread),
+            9,
+        )
+    }
+
+    #[test]
+    fn slow_and_oscillating_functions() {
+        let value = |estimate| match estimate {
+            Estimate::Value(value, _) => value,
+            _ => f64::NAN,
+        };
+        assert!(value(at_infinity(|x| 1.0 / x.ln())).abs() < 1e-6);
+        assert!((value(at_infinity(|x| x.ln() / (x.ln() + 1.0))) - 1.0).abs() < 1e-6);
+        assert!(value(at_infinity(|x| x.cos() / x)).abs() < 1e-6);
+        assert!(value(at_infinity(|x| (x + 1.0).sqrt() - x.sqrt())).abs() < 1e-6);
+        assert!(at_infinity(|x| x.ln()) == Estimate::Infinite("∞"));
+        assert!(at_infinity(|x| -x.ln().ln()) == Estimate::Infinite("-∞"));
+        assert!(at_infinity(|x| (core::f64::consts::PI * x).sin()) == Estimate::Diverges);
+    }
 }
