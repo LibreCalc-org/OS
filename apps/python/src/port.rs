@@ -124,6 +124,10 @@ unsafe extern "C" fn lc_python_write(text: *const u8, length: usize, kind: i32) 
         &String::from_utf8_lossy(unsafe { bytes(text, length) }),
         kind,
     );
+    show_output();
+}
+
+fn show_output() {
     if RUNNING.with(|running| *running) && !canvas::active() {
         console::draw_live_throttled();
     }
@@ -131,6 +135,7 @@ unsafe extern "C" fn lc_python_write(text: *const u8, length: usize, kind: i32) 
 
 #[unsafe(no_mangle)]
 extern "C" fn lc_python_back_pressed() -> i32 {
+    show_output();
     let back = 1 << Key::Back as u8;
     if keys_now() & back == 0 {
         return 0;
@@ -151,6 +156,7 @@ extern "C" fn lc_python_uptime_us() -> u64 {
 
 #[unsafe(no_mangle)]
 extern "C" fn lc_python_sleep_us(microseconds: u32) {
+    show_output();
     let _ = librecalc_abi::sleep_us(microseconds);
 }
 
@@ -200,6 +206,7 @@ unsafe extern "C" fn lc_python_input(text: *mut *const u8, length: *mut usize) -
 }
 
 fn read_line() -> Option<String> {
+    canvas::stop();
     let mut line = Editor::default();
     let (mut keys, mut repeat) = (keys_now(), (0, 0));
     loop {
