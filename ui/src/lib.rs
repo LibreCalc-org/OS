@@ -196,6 +196,7 @@ fn glyph(font: &FontData, character: char) -> &Glyph {
     );
     font.glyphs
         .get(index)
+        .filter(|_| index < 0xE0 || EXTRA.contains(character))
         .unwrap_or(&font.glyphs['?' as usize - font.first as usize])
 }
 

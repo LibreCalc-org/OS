@@ -64,7 +64,13 @@ fn rasterize(path: &str, size: f32, characters: impl Iterator<Item = char>) -> S
             .unwrap();
             continue;
         }
-        let (metrics, coverage) = font.rasterize(character, size);
+        // The fonts have no small capital.
+        let drawn = if character == 'ᴇ' { 'E' } else { character };
+        assert!(
+            font.has_glyph(drawn) || drawn == '\u{ad}',
+            "{path} has no {drawn:?}"
+        );
+        let (metrics, coverage) = font.rasterize(drawn, size);
         let top = line.ascent.round() as i32 - metrics.ymin - metrics.height as i32;
         write!(
             glyphs,
