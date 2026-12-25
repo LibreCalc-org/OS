@@ -232,7 +232,14 @@ impl Storage {
                 Prompt::Reset => delete_all(|group| group == SETTINGS),
                 Prompt::DeleteApps => delete_all(is_app_data),
                 Prompt::DeleteFile => {
-                    let _ = librecalc_abi::store_del(&self.file);
+                    if group_of(&self.file) == EXTERNAL {
+                        for part in [b"nwa", b"nwx"] {
+                            let key = [part.as_slice(), &self.file[part.len()..]].concat();
+                            let _ = librecalc_abi::store_del(&key);
+                        }
+                    } else {
+                        let _ = librecalc_abi::store_del(&self.file);
+                    }
                     *page = Page::StorageFiles;
                 }
                 Prompt::InUse(_) => {}
@@ -370,7 +377,7 @@ impl Storage {
         if count > rows {
             hints.push(("^ v", s.t("settings.scroll")));
         }
-        if is_app_data(group) {
+        if group != SETTINGS {
             hints.push(("Backspace", s.t("settings.delete")));
             if ui.take(Key::Backspace) {
                 let open = open_app(|app| app == group);

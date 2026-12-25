@@ -371,15 +371,9 @@ fn main() -> u32 {
 
                     auto_off(ui, s.t("settings.auto_off"), s.t("settings.never"));
 
-                    let charging_led =
-                        librecalc_abi::setting(setting::CHARGING_LED) != Ok(0);
+                    let charging_led = librecalc_abi::setting(setting::CHARGING_LED) != Ok(0);
                     ui.toggle(s.t("settings.charging_led"), charging_led)
-                        .on_change(|on| {
-                            let _ = librecalc_abi::set_setting(
-                                setting::CHARGING_LED,
-                                u32::from(on),
-                            );
-                        });
+                        .on_change(|on| set(setting::CHARGING_LED, u32::from(on)));
 
                     if ui.button(s.t("settings.back")).clicked {
                         page = Page::Main;
