@@ -10,7 +10,7 @@ mod saved;
 use algebra::{System, complex_text};
 use alloc::{format, string::String, vec::Vec};
 use graphite_plot::{CURVES, Plot, Window};
-use graphite_ui::{Align, Font, Icon, Ui, color::*, shared};
+use graphite_ui::{Align, Font, Icon, Ui, color::*, shared, text_size, wrap};
 use librecalc_i18n::Lang;
 use librecalc_numeric::{Angle, Error, Expr, Names, format, parse};
 use n0120_hardware::keyboard::Key;
@@ -59,7 +59,7 @@ struct Graph {
     f: Expr,
     g: Option<Expr>,
     window: Window,
-    solutions: Vec<f64>,
+    solutions: Vec<(f64, f64)>,
 }
 
 impl Graph {
@@ -378,16 +378,23 @@ impl App {
             .solutions
             .iter()
             .enumerate()
-            .map(|(index, &x)| Row {
+            .map(|(index, &(from, to))| Row {
                 label: format!("x{}", index + 1),
-                value: format(x, SHOWN),
-                ans: Some(format(x, KEPT)),
+                value: if from == to {
+                    format(from, SHOWN)
+                } else {
+                    format!("{} ≤ x ≤ {}", format(from, SHOWN), format(to, SHOWN))
+                },
+                ans: (from == to).then(|| format(from, KEPT)),
             })
             .collect();
-        let message = graph
-            .solutions
-            .is_empty()
-            .then(|| s.t("solver.no_root").into());
+        let message = match graph.solutions[..] {
+            [] => Some("solver.no_root"),
+            [(from, to)] if (from, to) == (low, high) => Some("solver.always"),
+            _ if graph.solutions.len() >= LIMIT => Some("solver.more"),
+            _ => None,
+        };
+        let message = message.map(|key| s.t(key).into());
         Outcome {
             rows,
             message,
@@ -618,10 +625,14 @@ impl App {
             ui.row().padding(10, 2).show(|ui| {
                 let mut plot = Plot::new(GRAPH.0, GRAPH.1, graph.window, &theme);
                 plot.curve(CURVES[5], &mut |x| graph.eval(x));
-                for &x in &graph.solutions {
-                    plot.dot(theme.accent, x, 0.0, 2);
+                for &(from, to) in &graph.solutions {
+                    plot.dot(theme.accent, from, 0.0, 2);
+                    if from != to {
+                        plot.segment(theme.accent, (from, 0.0), (to, 0.0));
+                        plot.dot(theme.accent, to, 0.0, 2);
+                    }
                 }
-                if let Some(&x) = graph.solutions.get(focus) {
+                if let Some(&(x, _)) = graph.solutions.get(focus) {
                     plot.cursor(theme.accent, x, 0.0);
                 }
                 ui.shapes(GRAPH.0, GRAPH.1, plot.finish());
@@ -642,7 +653,11 @@ impl App {
                         .align(Align::Center)
                         .show(|ui| {
                             ui.icon(Icon::CircleDashed).size(16).color(AMBER_600);
-                            ui.text(message).color(theme.secondary);
+                            ui.column().show(|ui| {
+                                for line in wrap(message, Font::Body, 256) {
+                                    ui.text(&line).color(theme.secondary);
+                                }
+                            });
                         });
                 }
                 for (index, row) in outcome.rows.iter().enumerate() {
@@ -657,7 +672,16 @@ impl App {
                         .show(|ui| {
                             ui.text(&row.label).color(theme.secondary);
                             ui.spacer();
-                            ui.text(&row.value).font(Font::BodyStrong);
+                            let room = 260 - text_size(&row.label, Font::Body).width;
+                            if text_size(&row.value, Font::BodyStrong).width <= room {
+                                ui.text(&row.value).font(Font::BodyStrong);
+                                return;
+                            }
+                            ui.column().align(Align::End).show(|ui| {
+                                for line in wrap(&row.value, Font::BodyStrong, room) {
+                                    ui.text(&line).font(Font::BodyStrong);
+                                }
+                            });
                         });
                     if response.focused && ui.take_copy() {
                         shared::copy(&row.value);
@@ -685,7 +709,12 @@ impl App {
                             .color(theme.accent);
                     });
             }
-            None if !self.outcome.rows.is_empty() => {
+            None if self
+                .outcome
+                .rows
+                .get(focus)
+                .is_some_and(|row| row.ans.is_some()) =>
+            {
                 ui.hints(&[
                     ("OK", s.t("solver.hint_ans")),
                     ("Back", s.t("solver.hint_back")),

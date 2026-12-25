@@ -635,7 +635,8 @@
       "",
       "double",
       "triple",
-      "quadruple"
+      "quadruple",
+      "quintuple"
     ],
     "interval": "Intervalle de recherche",
     "leading_zero": "Le coefficient dominant est nul.",
@@ -643,6 +644,8 @@
     "no_solution": "Aucune solution.",
     "infinite": "Une infinité de solutions.",
     "no_root": "Aucune solution dans cet intervalle.",
+    "always": "Tout x de cet intervalle est solution.",
+    "more": "Seules les 100 premières solutions sont affichées.",
     "bad_interval": "x min doit être inférieur à x max.",
     "empty": "Saisissez une équation en x.",
     "syntax": "Erreur de syntaxe.",

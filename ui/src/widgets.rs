@@ -35,8 +35,9 @@ impl Response {
     }
 }
 
-fn wrap(text: &str, font: Font) -> Vec<String> {
-    const WIDTH: i16 = 268;
+const DIALOG_WIDTH: i16 = 268;
+
+pub fn wrap(text: &str, font: Font, width: i16) -> Vec<String> {
     let mut lines = alloc::vec![String::new()];
     for word in text.split(' ') {
         let line = lines.last_mut().unwrap();
@@ -45,14 +46,14 @@ fn wrap(text: &str, font: Font) -> Vec<String> {
             line.push(' ');
         }
         line.push_str(word);
-        if start > 0 && text_size(line, font).width > WIDTH {
+        if start > 0 && text_size(line, font).width > width {
             line.truncate(start);
             lines.push(word.into());
         }
-        while text_size(lines.last().unwrap(), font).width > WIDTH {
+        while text_size(lines.last().unwrap(), font).width > width {
             let line = lines.last_mut().unwrap();
             let mut end = line.len();
-            while text_size(&line[..end], font).width > WIDTH {
+            while text_size(&line[..end], font).width > width {
                 end = line.floor_char_boundary(end - 1);
             }
             let rest = line.split_off(end);
@@ -422,12 +423,12 @@ impl Ui {
         let (secondary, mut picked) = (self.theme.secondary, None);
         let back = self.panel(Align::Center, |ui| {
             ui.column().show(|ui| {
-                for line in wrap(title, Font::TitleStrong) {
+                for line in wrap(title, Font::TitleStrong, DIALOG_WIDTH) {
                     ui.text(&line).font(Font::TitleStrong);
                 }
             });
             ui.column().show(|ui| {
-                for line in wrap(message, Font::Body) {
+                for line in wrap(message, Font::Body, DIALOG_WIDTH) {
                     ui.text(&line).color(secondary);
                 }
             });

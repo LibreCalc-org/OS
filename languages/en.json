@@ -635,7 +635,8 @@
       "",
       "double",
       "triple",
-      "quadruple"
+      "quadruple",
+      "quintuple"
     ],
     "interval": "Search interval",
     "leading_zero": "The leading coefficient is 0.",
@@ -643,6 +644,8 @@
     "no_solution": "No solution.",
     "infinite": "Infinitely many solutions.",
     "no_root": "No solution in this interval.",
+    "always": "Every x in this interval is a solution.",
+    "more": "Only the first 100 solutions are shown.",
     "bad_interval": "x min must be less than x max.",
     "empty": "Type an equation in x.",
     "syntax": "Syntax error.",

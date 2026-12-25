@@ -635,7 +635,8 @@
       "",
       "dubbel",
       "drievoudig",
-      "viervoudig"
+      "viervoudig",
+      "vijfvoudig"
     ],
     "interval": "Zoekinterval",
     "leading_zero": "De hoogste coëfficiënt is 0.",
@@ -643,6 +644,8 @@
     "no_solution": "Geen oplossing.",
     "infinite": "Oneindig veel oplossingen.",
     "no_root": "Geen oplossing in dit interval.",
+    "always": "Elke x in dit interval is een oplossing.",
+    "more": "Alleen de eerste 100 oplossingen staan hier.",
     "bad_interval": "x min moet kleiner zijn dan x max.",
     "empty": "Typ een vergelijking in x.",
     "syntax": "Syntaxfout.",
