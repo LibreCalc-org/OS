@@ -7,6 +7,7 @@ extern crate alloc;
 mod expr;
 mod float;
 mod format;
+pub mod roots;
 pub mod solve;
 pub mod special;
 
