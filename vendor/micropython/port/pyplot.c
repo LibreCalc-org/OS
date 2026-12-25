@@ -94,8 +94,10 @@ static void widen(float *low, float *high) {
         *low = 0;
         *high = 1;
     } else if (*low == *high) {
-        *low -= 1;
-        *high += 1;
+        float margin = fabsf(*low) * 1e-5f; // adding 1 to a large float may do nothing
+        margin = margin > 1 ? margin : 1;
+        *low -= margin;
+        *high += margin;
     } else {
         float margin = (*high - *low) / 20; // matplotlib's 5 %
         *low -= margin;
@@ -182,6 +184,12 @@ static mp_obj_t pyplot_axis(size_t n_args, const mp_obj_t *args) {
             store.xmax = mp_obj_get_float(items[1]);
             store.ymin = mp_obj_get_float(items[2]);
             store.ymax = mp_obj_get_float(items[3]);
+            if (store.xmin == store.xmax) {
+                widen(&store.xmin, &store.xmax);
+            }
+            if (store.ymin == store.ymax) {
+                widen(&store.ymin, &store.ymax);
+            }
             store.automatic = false;
         } else {
             mp_raise_TypeError(MP_ERROR_TEXT("the first argument to axis() must be an iterable of the form [xmin, xmax, ymin, ymax]"));
@@ -264,14 +272,17 @@ static mp_obj_t pyplot_hist(size_t n_args, const mp_obj_t *args, mp_map_t *kw_ar
             include(&low, &high, value(x, count, i));
         }
         if (low == high) {
-            low -= 0.5f;
-            high += 0.5f;
+            float margin = fabsf(low) * 1e-5f;
+            margin = margin > 0.5f ? margin : 0.5f;
+            low -= margin;
+            high += margin;
         }
         edge_count = bin_count + 1;
         edges = m_new(float, edge_count);
         for (size_t i = 0; i < edge_count; i++) {
             edges[i] = low + (high - low) * i / bin_count;
         }
+        edges[bin_count] = high; // rounding may leave the largest values out
     } else {
         mp_obj_t *items;
         edge_count = values_of(bins, &items);
@@ -295,9 +306,12 @@ static mp_obj_t pyplot_hist(size_t n_args, const mp_obj_t *args, mp_map_t *kw_ar
         }
     }
     uint16_t color = color_from(kw_args, MP_OBJ_NULL);
+    // add() may collect garbage, and the compiler may keep only pointers past the start of these.
+    void *volatile in_use[2] = { edges, counts };
     for (size_t bin = 0; bin + 1 < edge_count; bin++) {
         add_rect(edges[bin], edges[bin + 1], 0, counts[bin], color);
     }
+    (void)in_use[0], (void)in_use[1];
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_KW(pyplot_hist_obj, 1, pyplot_hist);

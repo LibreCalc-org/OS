@@ -33,15 +33,27 @@ static void show(void) {
     }
 }
 
-static mp_float_t clamp_position(mp_float_t value) {
-    return value < -MAX_POSITION ? -MAX_POSITION : value > MAX_POSITION ? MAX_POSITION : value;
+static mp_float_t number(mp_obj_t value) {
+    mp_float_t number = mp_obj_get_float(value);
+    if (!isfinite(number)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("must be a finite number"));
+    }
+    return number;
+}
+
+static mp_float_t part_inside(mp_float_t start, mp_float_t step) {
+    mp_float_t room = step < 0 ? MAX_POSITION + start : MAX_POSITION - start;
+    mp_float_t length = MICROPY_FLOAT_C_FUN(fabs)(step);
+    return length > room ? room / length : 1;
 }
 
 // Animated at `speed` pixels a frame while the turtle is visible; at once otherwise.
 static void move_to(mp_float_t x, mp_float_t y) {
-    x = clamp_position(x);
-    y = clamp_position(y);
     mp_float_t dx = x - turtle.x, dy = y - turtle.y;
+    mp_float_t part_x = part_inside(turtle.x, dx), part_y = part_inside(turtle.y, dy);
+    mp_float_t part = part_x < part_y ? part_x : part_y;
+    dx *= part;
+    dy *= part;
     mp_float_t length = MICROPY_FLOAT_C_FUN(sqrt)(dx * dx + dy * dy);
     int frames = 1;
     if (turtle.visible && turtle.speed > 0) {
@@ -76,11 +88,11 @@ static void point_from(size_t n_args, const mp_obj_t *args, mp_float_t *x, mp_fl
     if (n_args == 1) {
         mp_obj_t *items;
         mp_obj_get_array_fixed_n(args[0], 2, &items);
-        *x = mp_obj_get_float(items[0]);
-        *y = mp_obj_get_float(items[1]);
+        *x = number(items[0]);
+        *y = number(items[1]);
     } else {
-        *x = mp_obj_get_float(args[0]);
-        *y = mp_obj_get_float(args[1]);
+        *x = number(args[0]);
+        *y = number(args[1]);
     }
 }
 
@@ -91,25 +103,25 @@ static void forward(mp_float_t distance) {
 }
 
 static mp_obj_t turtle_forward(mp_obj_t distance) {
-    forward(mp_obj_get_float(distance));
+    forward(number(distance));
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(turtle_forward_obj, turtle_forward);
 
 static mp_obj_t turtle_backward(mp_obj_t distance) {
-    forward(-mp_obj_get_float(distance));
+    forward(-number(distance));
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(turtle_backward_obj, turtle_backward);
 
 static mp_obj_t turtle_left(mp_obj_t angle) {
-    turn_to(turtle.heading + mp_obj_get_float(angle));
+    turn_to(turtle.heading + number(angle));
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(turtle_left_obj, turtle_left);
 
 static mp_obj_t turtle_right(mp_obj_t angle) {
-    turn_to(turtle.heading - mp_obj_get_float(angle));
+    turn_to(turtle.heading - number(angle));
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(turtle_right_obj, turtle_right);
@@ -123,18 +135,19 @@ static mp_obj_t turtle_goto(size_t n_args, const mp_obj_t *args) {
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(turtle_goto_obj, 1, 2, turtle_goto);
 
 static mp_obj_t turtle_setheading(mp_obj_t heading) {
-    turn_to(mp_obj_get_float(heading));
+    turn_to(number(heading));
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(turtle_setheading_obj, turtle_setheading);
 
 // The same polygon as CPython's turtle: the center is `radius` to the left.
 static mp_obj_t turtle_circle(size_t n_args, const mp_obj_t *args) {
-    mp_float_t radius = mp_obj_get_float(args[0]);
-    mp_float_t extent = n_args > 1 ? mp_obj_get_float(args[1]) : 360;
+    mp_float_t radius = number(args[0]);
+    mp_float_t extent = n_args > 1 ? number(args[1]) : 360;
     mp_float_t fraction = MICROPY_FLOAT_C_FUN(fabs)(extent) / 360;
     mp_float_t sides = MICROPY_FLOAT_C_FUN(fabs)(radius) / 6 + 11;
-    int steps = 1 + (int)((sides < 59 ? sides : 59) * fraction);
+    mp_float_t count = (sides < 59 ? sides : 59) * fraction;
+    int steps = 1 + (int)(count < 1e6 ? count : 1e6);
     mp_float_t step_angle = extent / steps;
     mp_float_t step_length = 2 * radius * MICROPY_FLOAT_C_FUN(sin)(step_angle * (PI / 360));
     if (radius < 0) {

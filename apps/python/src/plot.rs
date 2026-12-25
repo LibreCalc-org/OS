@@ -85,8 +85,13 @@ impl View {
             (self.xmax - self.xmin) * factor / 2.0,
             (self.ymax - self.ymin) * factor / 2.0,
         );
-        if half_width > f32::EPSILON * libm::fabsf(x).max(1.0) * 8.0
-            && half_height > f32::EPSILON * libm::fabsf(y).max(1.0) * 8.0
+        // Closer in, floats have no values left between the edges; further out, they end.
+        let fits = |half: f32, center: f32| {
+            let half = libm::fabsf(half);
+            half > (f32::EPSILON * libm::fabsf(center) * 8.0).max(f32::MIN_POSITIVE) && half < 1e37
+        };
+        if factor > 1.0 && libm::fabsf(half_width).max(libm::fabsf(half_height)) < 1e37
+            || fits(half_width, x) && fits(half_height, y)
         {
             *self = View {
                 xmin: x - half_width,
@@ -155,6 +160,9 @@ fn clip_segment(
 }
 
 fn line(x0: f32, y0: f32, x1: f32, y1: f32, color: u16) -> Option<Command> {
+    if ![x0, y0, x1, y1].iter().all(|value| value.is_finite()) {
+        return None;
+    }
     let (x0, y0, x1, y1) = clip_segment(x0, y0, x1, y1)?;
     let ((x0, y0), (x1, y1)) = if x0 <= x1 {
         ((x0, y0), (x1, y1))
@@ -266,7 +274,7 @@ fn triangle(points: [(f32, f32); 3], color: u16) -> Option<Command> {
 }
 
 fn tick_step(range: f32, count: f32) -> f32 {
-    let raw = range / count;
+    let raw = libm::fabsf(range) / count;
     let power = libm::powf(10.0, libm::floorf(libm::log10f(raw)));
     let step = [1.0, 2.0, 5.0, 10.0]
         .into_iter()
@@ -284,7 +292,10 @@ fn tick_label(value: f32, step: f32) -> String {
         value
     };
     if libm::fabsf(value) >= 1e6 || (value != 0.0 && libm::fabsf(value) < 1e-4) {
-        format!("{:.1e}", Float(f64::from(value)))
+        let magnitude = |value| libm::floorf(libm::log10f(value));
+        let digits = magnitude(libm::fabsf(value)) - magnitude(step);
+        let digits = digits.clamp(0.0, 6.0) as usize;
+        format!("{:.digits$e}", Float(f64::from(value)))
     } else {
         format!("{:.decimals$}", Float(f64::from(value)))
     }
@@ -305,7 +316,8 @@ fn text(text: String, x: f32, y: f32, color: u16) -> Command {
     }
 }
 
-fn ticks(low: f32, high: f32, step: f32) -> impl Iterator<Item = f32> {
+fn ticks(from: f32, to: f32, step: f32) -> impl Iterator<Item = f32> {
+    let (low, high) = (from.min(to), from.max(to));
     let first = libm::ceilf(low / step);
     (0..64)
         .map(move |i| (first + i as f32) * step)
@@ -399,8 +411,8 @@ fn arrow_head(item: &Item, view: &View) -> Option<Command> {
         return None;
     }
     let half_width = if item.e > 0.0 {
-        let scale = ((WIDTH - 1.0) / (view.xmax - view.xmin)
-            + (HEIGHT - 1.0) / (view.ymax - view.ymin))
+        let scale = ((WIDTH - 1.0) / libm::fabsf(view.xmax - view.xmin)
+            + (HEIGHT - 1.0) / libm::fabsf(view.ymax - view.ymin))
             / 2.0;
         (item.e * scale / 2.0).clamp(1.0, 200.0)
     } else {
@@ -423,71 +435,93 @@ fn arrow_head(item: &Item, view: &View) -> Option<Command> {
     )
 }
 
-fn commands(plot: &Plot, items: &[Item], view: &View) -> Vec<Command> {
-    let (mut commands, mut labels) = (Vec::new(), Vec::new());
+fn item_commands(item: &Item, view: &View, strip: Rect, mut push: impl FnMut(Command)) {
+    let (x, y) = (view.x(item.a), view.y(item.b));
+    let (top, bottom) = (f32::from(strip.y), f32::from(strip.y + strip.height));
+    let seen = |low: f32, high: f32| low < bottom + 3.0 && high > top - 3.0;
+    match item.kind {
+        SEGMENT | ARROW => {
+            let (x1, y1) = (view.x(item.c), view.y(item.d));
+            if seen(y.min(y1), y.max(y1)) {
+                line(x, y, x1, y1, item.color).map(&mut push);
+            }
+            if item.kind == ARROW {
+                arrow_head(item, view).map(&mut push);
+            }
+        }
+        DOT if x.is_finite() && seen(y - 4.0, y + 4.0) => {
+            let corner = |at| pixel(libm::roundf(at) - 3.0);
+            push(fill(corner(x), corner(y), 7, 7, item.color, 3));
+        }
+        RECT if [item.a, item.b, item.c, item.d]
+            .iter()
+            .all(|v| v.is_finite()) =>
+        {
+            let (left, right) = (libm::roundf(x), libm::roundf(view.x(item.b)));
+            let (top, bottom) = (libm::roundf(view.y(item.c)), libm::roundf(view.y(item.d)));
+            let (left, right) = (pixel(left.min(right)), pixel(left.max(right)));
+            let (top, bottom) = (pixel(top.min(bottom)), pixel(top.max(bottom)));
+            let width = right - left;
+            let width = if width > 3 { width - 1 } else { width.max(1) }; // a gap between bins
+            push(fill(left, top, width, (bottom - top).max(1), item.color, 0));
+        }
+        _ => {}
+    }
+}
+
+fn label(item: &Item, view: &View) -> Option<Command> {
+    let (x, y) = (view.x(item.a), view.y(item.b));
+    if item.kind != LABEL || !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    let mut length = 0;
+    let data = unsafe { lc_plot_text(item.text, &mut length) };
+    let bytes = if length == 0 {
+        &[][..]
+    } else {
+        unsafe { core::slice::from_raw_parts(data, length) }
+    };
+    let label = String::from_utf8_lossy(bytes).into_owned();
+    let line_height = graphite_ui::text_size("A", Font::Small).height as f32;
+    Some(text(label, x, y - line_height, BLACK))
+}
+
+/// Draws strip by strip and item by item: the commands of a full plot don't fit in memory.
+fn draw(plot: &Plot, items: &[Item], view: &View) {
+    const ROWS: i16 = 16;
+    let (mut behind, mut in_front) = (Vec::new(), Vec::new());
     axes(
         view,
         plot.grid != 0,
         plot.axes != 0,
-        &mut commands,
-        &mut labels,
+        &mut behind,
+        &mut in_front,
     );
-    for item in items {
-        match item.kind {
-            SEGMENT | ARROW => {
-                commands.extend(line(
-                    view.x(item.a),
-                    view.y(item.b),
-                    view.x(item.c),
-                    view.y(item.d),
-                    item.color,
-                ));
-                if item.kind == ARROW {
-                    commands.extend(arrow_head(item, view));
-                }
-            }
-            DOT => {
-                let (x, y) = (view.x(item.a), view.y(item.b));
-                commands.push(fill(
-                    pixel(libm::roundf(x) - 3.0),
-                    pixel(libm::roundf(y) - 3.0),
-                    7,
-                    7,
-                    item.color,
-                    3,
-                ));
-            }
-            RECT => {
-                let (left, right) = (libm::roundf(view.x(item.a)), libm::roundf(view.x(item.b)));
-                let (top, bottom) = (libm::roundf(view.y(item.c)), libm::roundf(view.y(item.d)));
-                let (left, right) = (pixel(left.min(right)), pixel(left.max(right)));
-                let (top, bottom) = (pixel(top.min(bottom)), pixel(top.max(bottom)));
-                let width = right - left;
-                let width = if width > 3 { width - 1 } else { width.max(1) }; // a gap between bins
-                commands.push(fill(left, top, width, (bottom - top).max(1), item.color, 0));
-            }
-            _ => {}
-        }
-    }
-    let line_height = graphite_ui::text_size("A", Font::Small).height as f32;
-    for item in items.iter().filter(|item| item.kind == LABEL) {
-        let mut length = 0;
-        let data = unsafe { lc_plot_text(item.text, &mut length) };
-        let bytes = if length == 0 {
-            &[][..]
-        } else {
-            unsafe { core::slice::from_raw_parts(data, length) }
+    let mut pixels = alloc::vec![WHITE; AREA.width as usize * ROWS as usize];
+    for y in (0..AREA.height).step_by(ROWS as usize) {
+        let strip = Rect {
+            y,
+            height: ROWS.min(AREA.height - y),
+            ..AREA
         };
-        let label = String::from_utf8_lossy(bytes).into_owned();
-        commands.push(text(
-            label,
-            view.x(item.a),
-            view.y(item.b) - line_height,
-            BLACK,
-        ));
+        let pixels = &mut pixels[..AREA.width as usize * strip.height as usize];
+        pixels.fill(WHITE);
+        graphite_ui::draw(&behind, pixels, strip);
+        for item in items {
+            item_commands(item, view, strip, |command| {
+                graphite_ui::draw(&[command], pixels, strip)
+            });
+        }
+        for command in items.iter().filter_map(|item| label(item, view)) {
+            graphite_ui::draw(&[command], pixels, strip);
+        }
+        graphite_ui::draw(&in_front, pixels, strip);
+        let area = Rect {
+            y: y + canvas::TOP as i16,
+            ..strip
+        };
+        let _ = librecalc_abi::display_push_rect(area, pixels);
     }
-    commands.append(&mut labels);
-    commands
 }
 
 fn next_key(held: &mut u64, since: &mut u64) -> u8 {
@@ -532,7 +566,7 @@ unsafe extern "C" fn lc_plot_show(plot: *const Plot) {
     let finite = [view.xmin, view.xmax, view.ymin, view.ymax]
         .iter()
         .all(|value| value.is_finite());
-    if !finite || view.xmax <= view.xmin || view.ymax <= view.ymin {
+    if !finite || view.xmax == view.xmin || view.ymax == view.ymin {
         view = View {
             xmin: 0.0,
             xmax: 1.0,
@@ -552,12 +586,7 @@ unsafe extern "C" fn lc_plot_show(plot: *const Plot) {
     );
     let (mut held, mut since) = (librecalc_abi::wait_event(0, 0).unwrap_or(0), 0);
     loop {
-        console::draw_direct(
-            commands(plot, items, &view),
-            canvas::TOP as i16,
-            AREA.height,
-            WHITE,
-        );
+        draw(plot, items, &view);
         let key = next_key(&mut held, &mut since);
         match key {
             k if k == Key::Left as u8 => view.pan(-0.125, 0.0),
