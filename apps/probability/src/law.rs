@@ -94,8 +94,19 @@ fn integer(x: f64) -> bool {
     libm::floor(x) == x
 }
 
+/// The whole number that rounding missed by a hair, as in 0.58×100 = 57.99999999999999.
+pub fn whole(x: f64) -> f64 {
+    let near = libm::round(x);
+    if libm::fabs(x - near) <= 1e-9 * near.abs().max(1.0) {
+        near
+    } else {
+        x
+    }
+}
+
 impl Distribution {
     pub fn new(law: Law, [a, b]: [f64; 2]) -> Result<Self, Invalid> {
+        let a = if law == Law::Binomial { whole(a) } else { a };
         let positive = |index: usize, value: f64| {
             if value > 0.0 && value.is_finite() {
                 Ok(())
@@ -243,6 +254,41 @@ impl Distribution {
         }
     }
 
+    /// P(X > x), with all its digits also when it is close to 0.
+    pub fn above(&self, x: f64) -> f64 {
+        let (a, b) = (self.a, self.b);
+        let (low, high) = self.support();
+        if x.is_nan() {
+            return f64::NAN;
+        }
+        if x < low {
+            return 1.0;
+        }
+        if x >= high {
+            return 0.0;
+        }
+        let k = libm::floor(x);
+        match self.law {
+            Law::Normal => normal_cdf((a - x) / b),
+            Law::Student => self.cdf(-x),
+            Law::ChiSquared => gamma_q(a / 2.0, x / 2.0),
+            Law::Fisher => beta_inc_pair(b / 2.0, a / 2.0, b / (a * x + b), a * x / (a * x + b)),
+            Law::Exponential => libm::exp(-a * x),
+            Law::Uniform => (b - x) / (b - a),
+            Law::Binomial => beta_inc_pair(k + 1.0, a - k, b, 1.0 - b),
+            Law::Poisson => gamma_p(k + 1.0, a),
+            Law::Geometric => libm::exp(k * libm::log1p(-a)),
+        }
+    }
+
+    fn reaches(&self, k: f64, p: f64) -> bool {
+        if p < 0.5 {
+            self.cdf(k) >= p * (1.0 - 1e-12)
+        } else {
+            self.above(k) <= (1.0 - p) * (1.0 + 1e-12) + f64::EPSILON
+        }
+    }
+
     /// For continuous laws the x where P(X ≤ x) = p; for discrete laws the smallest k with
     /// P(X ≤ k) ≥ p. NaN unless 0 ≤ p ≤ 1.
     pub fn quantile(&self, p: f64) -> f64 {
@@ -267,7 +313,7 @@ impl Distribution {
             Law::Geometric => {
                 // Rounding can put the quotient just past a whole number the CDF reaches.
                 let k = libm::ceil(libm::log1p(-p) / libm::log1p(-a)).max(1.0);
-                if k > 1.0 && self.cdf(k - 1.0) >= p * (1.0 - 1e-12) {
+                if k > 1.0 && self.reaches(k - 1.0, p) {
                     k - 1.0
                 } else {
                     k
@@ -275,7 +321,7 @@ impl Distribution {
             }
             Law::Binomial | Law::Poisson => {
                 // Bisection stops at a jump of the CDF, give or take rounding: settle it.
-                let reached = |k: f64| self.cdf(k) >= p * (1.0 - 1e-12);
+                let reached = |k: f64| self.reaches(k, p);
                 let mut k = libm::ceil(invert(cdf, p, 0.0, a.max(1.0))).clamp(low, high);
                 // Bounded: past 2^53, k ± 1 is k again.
                 for _ in 0..64 {
@@ -296,19 +342,22 @@ impl Distribution {
     }
 
     pub fn probability(&self, kind: Kind, a: f64, b: f64) -> f64 {
-        // P(X < x): the same as P(X ≤ x) for continuous laws.
-        let below = |x: f64| {
-            if self.law.discrete() {
-                self.cdf(libm::ceil(x) - 1.0)
-            } else {
-                self.cdf(x)
-            }
+        let before = if self.law.discrete() {
+            libm::ceil(a) - 1.0
+        } else {
+            a
         };
         match kind {
             Kind::AtMost => self.cdf(a),
-            Kind::AtLeast => 1.0 - below(a),
+            Kind::AtLeast => self.above(before),
             Kind::Between if b < a => 0.0,
-            Kind::Between => (self.cdf(b) - below(a)).max(0.0),
+            Kind::Between if self.law.discrete() && libm::floor(b) == before + 1.0 => {
+                self.density(libm::floor(b))
+            }
+            Kind::Between if self.cdf(before) > 0.5 => {
+                (self.above(before) - self.above(b)).max(0.0)
+            }
+            Kind::Between => (self.cdf(b) - self.cdf(before)).max(0.0),
             Kind::Inverse => f64::NAN,
         }
     }
@@ -352,6 +401,53 @@ mod tests {
             0.25,
             1e-12
         ));
+    }
+
+    #[test]
+    fn upper_tails() {
+        let at_least = |d: Distribution, a: f64| d.probability(Kind::AtLeast, a, 0.0);
+        let normal = law(Law::Normal, 0.0, 1.0);
+        for (z, p) in [
+            (6.0, 9.865_876_450_376_98e-10),
+            (9.0, 1.128_588_405_953_84e-19),
+        ] {
+            assert!(close(at_least(normal, z), p, 1e-10));
+            assert!(close(normal.probability(Kind::Between, z, 40.0), p, 1e-10));
+        }
+        assert!(close(at_least(normal, -1.96), 0.975_002_104_851_78, 1e-12));
+        let exponential = law(Law::Exponential, 1.0, 0.0);
+        assert!(close(
+            at_least(exponential, 20.0),
+            2.061_153_622_438_558e-9,
+            1e-12
+        ));
+        let chi = law(Law::ChiSquared, 2.0, 0.0);
+        assert!(close(at_least(chi, 50.0), libm::exp(-25.0), 1e-12));
+        let coins = law(Law::Binomial, 30.0, 0.25);
+        assert!(close(at_least(coins, 30.0), libm::pow(0.25, 30.0), 1e-10));
+        for d in [
+            normal,
+            chi,
+            coins,
+            law(Law::Student, 5.0, 0.0),
+            law(Law::Fisher, 5.0, 10.0),
+            law(Law::Uniform, -1.0, 9.0),
+            law(Law::Poisson, 3.0, 0.0),
+            law(Law::Geometric, 0.25, 0.0),
+        ] {
+            for x in [-2.5, 0.0, 0.7, 1.0, 3.0, 8.0] {
+                assert!(close(d.cdf(x) + d.above(x), 1.0, 1e-12));
+            }
+        }
+        let poisson = law(Law::Poisson, 3.0, 0.0);
+        assert_eq!(poisson.quantile(0.999_999_999_999), 22.0);
+    }
+
+    #[test]
+    fn bounds_that_rounding_missed() {
+        assert_eq!(whole(0.58 * 100.0), 58.0);
+        assert_eq!(whole(57.9), 57.9);
+        assert!(Distribution::new(Law::Binomial, [0.29 * 100.0, 0.5]).is_ok());
     }
 
     #[test]
