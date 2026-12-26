@@ -73,7 +73,7 @@ fn info(ui: &mut Ui, label: &str, value: &str) {
     let (surface, accent) = (ui.theme.surface, ui.theme.accent);
     ui.row()
         .focusable()
-        .height(29)
+        .height(if graphite_ui::large_text() { 0 } else { 29 })
         .background(surface)
         .radius(8)
         .padding(10, 6)
@@ -224,7 +224,7 @@ fn main() -> u32 {
                     }
 
                     if ui
-                        .list_row(Icon::Monitor, s.t("settings.display"), "4")
+                        .list_row(Icon::Monitor, s.t("settings.display"), "6")
                         .clicked
                     {
                         page = Page::Display;
@@ -319,6 +319,18 @@ fn main() -> u32 {
                     ui.toggle(s.t("settings.light_theme"), light)
                         .on_change(|light| {
                             set(setting::THEME, light.into());
+                        });
+
+                    let large = librecalc_abi::setting(setting::LARGE_TEXT) == Ok(1);
+                    ui.toggle(s.t("settings.large_text"), large)
+                        .on_change(|large| {
+                            set(setting::LARGE_TEXT, large.into());
+                        });
+
+                    let zoom = setting(setting::MAGNIFIER).unwrap_or(0) > 0;
+                    ui.toggle(s.t("settings.magnifier"), zoom)
+                        .on_change(|zoom| {
+                            set(setting::MAGNIFIER, if zoom { 2 } else { 0 });
                         });
 
                     let accents = s.list("settings.accents");

@@ -26,10 +26,16 @@ librecalc_abi::app!(
 );
 
 const ROWS: usize = 100;
-const VISIBLE: usize = 12;
-const ROW_HEIGHT: i16 = 12;
 const INDEX_WIDTH: i16 = 24;
 const CELL_WIDTH: i16 = 48;
+
+fn visible() -> usize {
+    if graphite_ui::large_text() { 8 } else { 12 }
+}
+
+fn row_height() -> i16 {
+    if graphite_ui::large_text() { 17 } else { 12 }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Menu {
@@ -330,8 +336,8 @@ impl App {
         let theme = ui.theme;
         if self.row < self.top {
             self.top = self.row;
-        } else if self.row >= self.top + VISIBLE {
-            self.top = self.row + 1 - VISIBLE;
+        } else if self.row >= self.top + visible() {
+            self.top = self.row + 1 - visible();
         }
         let mut commands = Vec::new();
         let width = INDEX_WIDTH + 6 * CELL_WIDTH;
@@ -350,6 +356,9 @@ impl App {
                     w: i16,
                     color: u16,
                     font: Font| {
+            let larger = graphite_ui::large_text()
+                && text_size(text, Font::TitleStrong).width <= w - 4;
+            let font = if larger { Font::TitleStrong } else { font };
             let size = text_size(text, font);
             let rect = Rect {
                 x: x + w - size.width - 3,
@@ -361,7 +370,7 @@ impl App {
                 x,
                 y,
                 width: w,
-                height: ROW_HEIGHT + 2,
+                height: row_height() + 2,
             };
             commands.push(Command {
                 rect,
@@ -376,7 +385,7 @@ impl App {
                 x: 0,
                 y: 0,
                 width,
-                height: ROW_HEIGHT + 2,
+                height: row_height() + 2,
             },
             theme.surface,
             255,
@@ -405,16 +414,16 @@ impl App {
                         x,
                         y: 0,
                         width: 1,
-                        height: ROW_HEIGHT * (VISIBLE as i16 + 1) + 2,
+                        height: row_height() * (visible() as i16 + 1) + 2,
                     },
                     theme.track,
                     255,
                 );
             }
         }
-        for line in 0..VISIBLE {
+        for line in 0..visible() {
             let row = self.top + line;
-            let y = (line as i16 + 1) * ROW_HEIGHT + 2;
+            let y = (line as i16 + 1) * row_height() + 2;
             text(
                 &mut commands,
                 &format!("{}", row + 1),
@@ -432,7 +441,7 @@ impl App {
                         x: x + 1,
                         y,
                         width: CELL_WIDTH - 1,
-                        height: ROW_HEIGHT,
+                        height: row_height(),
                     };
                     fill(
                         &mut commands,
@@ -456,7 +465,7 @@ impl App {
         }
         ui.row()
             .padding(2, 2)
-            .show(|ui| _ = ui.shapes(width, ROW_HEIGHT * (VISIBLE as i16 + 1) + 4, commands));
+            .show(|ui| _ = ui.shapes(width, row_height() * (visible() as i16 + 1) + 4, commands));
         ui.spacer();
         if let Some(typed) = &self.edit {
             let name = if self.column % 2 == 0 { "X" } else { second };

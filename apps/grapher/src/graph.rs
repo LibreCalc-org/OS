@@ -4,7 +4,7 @@ use crate::functions::{Functions, NAMES, number};
 use crate::picker;
 use alloc::{format, string::String, vec::Vec};
 use graphite_plot::{CURVES, Plot, Window};
-use graphite_ui::{Align, Font, Ui, color::RED_500, text_size};
+use graphite_ui::{Align, Font, Ui, color::RED_500, large_text, text_size};
 use librecalc_i18n::Lang;
 use librecalc_numeric::{Angle, format as show, solve};
 use n0120_hardware::{
@@ -16,6 +16,16 @@ pub const WIDTH: i16 = 320;
 pub const HEIGHT: i16 = 162;
 const BAND: i16 = 18;
 const DIGITS: usize = 6;
+
+pub fn roomy(texts: &[&str]) -> Font {
+    let fits = |&font: &Font| {
+        let widths = texts.iter().map(|text| text_size(text, font).width + 8);
+        widths.sum::<i16>() <= WIDTH - 8
+    };
+    let fonts = [Font::Large, Font::Medium, Font::TitleStrong];
+    let font = fonts.into_iter().find(fits).filter(|_| large_text());
+    font.unwrap_or(Font::Small)
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Menu {
@@ -531,28 +541,35 @@ impl Graph {
                 .into(),
                 Some(Outcome::Missing) => [(s.t("grapher.not_found").into(), RED_500)].into(),
                 None => [
-                    (format!("{} {name}", s.t("grapher.trace")), color),
+                    if large_text() {
+                        (name, color)
+                    } else {
+                        (format!("{} {name}", s.t("grapher.trace")), color)
+                    },
                     (at(self.cursor, y), text_color),
                 ]
                 .into(),
             }
         };
-        let top = HEIGHT - BAND;
+        let texts: Vec<&str> = parts.iter().map(|part| part.0.as_str()).collect();
+        let font = roomy(&texts);
+        let band = BAND.max(text_size("", font).height + 2);
+        let top = HEIGHT - band;
         let background = ui.theme.surface;
         plot.rect(
             Rect {
                 x: 0,
                 y: top,
                 width: WIDTH,
-                height: BAND,
+                height: band,
             },
             background,
             235,
         );
         let mut x = 8;
         for (text, color) in parts.iter().filter(|part| !part.0.is_empty()) {
-            let size = text_size(text, Font::Small);
-            plot.text_at(text, x, top + (BAND - size.height) / 2, Font::Small, *color);
+            let size = text_size(text, font);
+            plot.text_at(text, x, top + (band - size.height) / 2, font, *color);
             x += size.width + 8;
         }
         ui.shapes(WIDTH, HEIGHT, plot.finish());

@@ -11,7 +11,7 @@ mod install;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use graphite_ui::{Align, Font, Icon, Response, Ui, color::*, external_apps, fit, text_size};
+use graphite_ui::{Align, Font, Icon, Response, Ui, color::*, external_apps, fit, large_text, text_size};
 use install::{APP_HEADER, Channel, Request};
 use librecalc_abi::{AppHeader, ExternalAppHeader};
 use n0120_hardware::keyboard::Key;
@@ -25,7 +25,6 @@ librecalc_abi::app!(
 const LOW_BATTERY: u32 = 10;
 const EXTERNAL_APP_COLOR: u16 = 0x632C;
 const BLOCK: u32 = 64 * 1024;
-const TILE_TEXT: i16 = 90;
 
 fn main() -> u32 {
     let mut headers = [0; 64];
@@ -45,6 +44,11 @@ fn main() -> u32 {
 
     let (mut warned, mut focused) = (false, 0);
     graphite_ui::run(|ui| {
+        let (tile_text, tile_font, space) = if large_text() {
+            (98, Font::Medium, 16)
+        } else {
+            (90, Font::BodyStrong, 32)
+        };
         let lang = Lang::current();
         let status = librecalc_abi::battery().unwrap_or(100);
         let (percent, charging) = (status & 0xFF, status >> 8 & 1 != 0);
@@ -151,11 +155,11 @@ fn main() -> u32 {
                             Some(image) => Glyph::Image(image),
                             None => Glyph::Icon(EXTERNAL_APP_COLOR, Icon::CircleDashed),
                         };
-                        let name = fit(app.name(), Font::BodyStrong, TILE_TEXT);
+                        let name = fit(app.name(), tile_font, tile_text);
                         tile(ui, surface, glyph, &name)
                     } else {
-                        let line = text_size("", Font::BodyStrong).height;
-                        let height = 12 + icon::SIZE as i16 + 8 + line + 12;
+                        let line = text_size("", tile_font).height;
+                        let height = space + icon::SIZE as i16 + line;
                         ui.column().focusable().height(height).show(|_| {})
                     };
                     if response.focused {
@@ -205,7 +209,9 @@ fn tile(ui: &mut Ui, surface: u16, glyph: Glyph, name: &str) -> Response {
                 ui.image(image, size, size).radius(12);
             }
         }
-        ui.text(name).font(Font::BodyStrong);
+        let fits = large_text() && text_size(name, Font::Medium).width <= 98;
+        ui.text(name)
+            .font(if fits { Font::Medium } else { Font::BodyStrong });
     });
     response
 }

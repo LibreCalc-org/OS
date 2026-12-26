@@ -133,6 +133,7 @@ fn main() -> u32 {
             ui.held(Key::AlphaOn) || ui.held(Key::AlphaLock),
         );
         let mut calculate = false;
+        let inline = |row: usize| matches!(heights.get(row), Some(Some((_, true))));
         if menu != Menu::None {
             // The open menu takes the keys.
         } else if ui.take_cut() {
@@ -163,7 +164,13 @@ fn main() -> u32 {
             // ← → pick between the exact and approximate results.
             let right = ui.take(Key::Right);
             ui.take(Key::Left);
-            if let Some((row, 1 | 2)) = selected
+            if let Some((row, at)) = selected
+                && inline(row)
+            {
+                let last = if history[row].2.is_empty() { 1 } else { 2 };
+                let at = if right { at + 1 } else { at.saturating_sub(1) };
+                selected = Some((row, at.min(last)));
+            } else if let Some((row, 1 | 2)) = selected
                 && !history[row].2.is_empty()
             {
                 selected = Some((row, if right { 2 } else { 1 }));
@@ -184,6 +191,11 @@ fn main() -> u32 {
             // Up and Down move in the expression, then through each calculation's result and
             // expression, as in Epsilon.
             selected = match selected {
+                Some((row, at)) if inline(row) => Some(match row.checked_sub(1) {
+                    Some(above) if inline(above) => (above, at.min(1)),
+                    Some(above) => (above, 1),
+                    None => (row, at),
+                }),
                 Some((row, 0)) => Some(row.checked_sub(1).map_or((0, 0), |row| (row, 1))),
                 Some((row, _)) => Some((row, 0)),
                 None if !input.vertical(true) => history.len().checked_sub(1).map(|row| (row, 1)),
@@ -191,8 +203,11 @@ fn main() -> u32 {
             };
         } else if ui.take(Key::Down) {
             selected = match selected {
-                Some((row, 0)) => Some((row, 1)),
-                Some((row, _)) => Some((row + 1, 0)).filter(|&(row, _)| row < history.len()),
+                Some((row, 0)) if !inline(row) => Some((row, 1)),
+                Some((row, at)) => {
+                    let at = if inline(row + 1) { at.min(1) } else { 0 };
+                    Some((row + 1, at)).filter(|&(row, _)| row < history.len())
+                }
                 None => {
                     input.vertical(false);
                     None
@@ -320,7 +335,7 @@ fn main() -> u32 {
                     let known = heights[row];
                     // Only what can be seen is laid out: 12 long results don't fit in memory.
                     let seen =
-                        picked.is_some() || known.is_none_or(|height| ui.in_view(top, height));
+                        picked.is_some() || known.is_none_or(|(height, _)| ui.in_view(top, height));
                     let mut card = seen.then(|| {
                         Card::new(
                             entry,
@@ -330,8 +345,9 @@ fn main() -> u32 {
                             theme,
                         )
                     });
-                    let height = card.as_ref().map_or(known.unwrap_or(0), |card| card.height);
-                    heights[row] = Some(height);
+                    let measured = card.as_ref().map(|card| (card.height, card.inline));
+                    let (height, inline) = measured.or(known).unwrap_or_default();
+                    heights[row] = Some((height, inline));
                     if picked.is_none() && !ui.in_view(top, height) {
                         card = None;
                     }
@@ -346,7 +362,10 @@ fn main() -> u32 {
                         ui.shapes(308, shown, Vec::new()).focusable();
                         continue;
                     };
-                    let node = ui.shapes(308, shown, card.shapes).radius(10).focusable();
+                    let mut node = ui.shapes(308, shown, card.shapes).radius(10).focusable();
+                    if row + 1 == history.len() {
+                        node = node.look(union(card.boxes[2], card.boxes[1]));
+                    }
                     // The focus box goes around the picked part.
                     if let Some((_, at)) = picked {
                         let part = card.boxes[at];
@@ -421,6 +440,7 @@ struct Card {
     shapes: Vec<Command>,
     boxes: [Rect; 3],
     height: i16,
+    inline: bool,
 }
 
 impl Card {
@@ -473,10 +493,24 @@ impl Card {
                 .map(|range| (range.clone(), editor::draw(&items[range], None, &style)));
             lines.collect::<Vec<_>>()
         };
+        let large = graphite_ui::large_text();
+        let pad = if large { 4 } else { 8 };
+        let expression = lines(&editor::parse(expr), 0, true);
+        let lines = lines(&result, 1, false);
+        let widest = lines.iter().map(|(_, line)| line.width).max().unwrap_or(0);
+        let x = (298 - widest).max(10);
+        let (left, right) = match (&expression[..], &lines[..]) {
+            ([(_, left)], [(_, right)]) if large && left.width + 20 <= x => {
+                let tallest = left.height.max(right.height);
+                let left = (tallest - left.height) / 2;
+                (left, Some((tallest - right.height) / 2))
+            }
+            _ => (0, None),
+        };
         // The expression on the left, then the result on the right, with where each
         // of the three parts is for the focus box.
-        let (mut shapes, mut boxes, mut y) = (Vec::new(), [Rect::default(); 3], 8);
-        for (_, line) in lines(&editor::parse(expr), 0, true) {
+        let (mut shapes, mut boxes, mut y) = (Vec::new(), [Rect::default(); 3], pad + left);
+        for (_, line) in expression {
             boxes[0] = union(
                 boxes[0],
                 Rect {
@@ -488,9 +522,10 @@ impl Card {
             shapes.extend(editor::moved(line.shapes, 10, y));
             y += line.height + 2;
         }
-        let lines = lines(&result, 1, false);
-        let widest = lines.iter().map(|(_, line)| line.width).max().unwrap_or(0);
-        let x = (298 - widest).max(10);
+        let under = y;
+        if let Some(right) = right {
+            y = pad + right;
+        }
         for (range, mut line) in lines {
             // Each character is a shape: the approximation is what follows the exact
             // result.
@@ -526,7 +561,7 @@ impl Card {
             shapes.extend(editor::moved(line.shapes, x, y));
             y += line.height + 2;
         }
-        let height = y + 6;
+        let height = y.max(under) + pad - 2;
         let rect = Rect {
             x: 0,
             y: 0,
@@ -550,6 +585,7 @@ impl Card {
             shapes,
             boxes,
             height,
+            inline: right.is_some(),
         }
     }
 }
