@@ -22,8 +22,8 @@ pub fn size(file: &str) -> Option<usize> {
     read(file).map(<[u8]>::len)
 }
 
-pub fn load(file: &str) -> Option<String> {
-    String::from_utf8(read(file)?.into()).ok()
+pub fn load(file: &str) -> Option<&'static str> {
+    core::str::from_utf8(read(file)?).ok()
 }
 
 pub fn save(file: &str, source: &str) -> Result<(), Error> {
@@ -31,7 +31,7 @@ pub fn save(file: &str, source: &str) -> Result<(), Error> {
 }
 
 pub fn rename(old: &str, new: &str) -> Result<(), Error> {
-    write(new, &load(old).unwrap_or_default(), old)?;
+    write(new, load(old).unwrap_or_default(), old)?;
     delete(old);
     Ok(())
 }
