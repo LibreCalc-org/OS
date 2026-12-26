@@ -136,6 +136,7 @@ fn show_output() {
 #[unsafe(no_mangle)]
 extern "C" fn lc_python_back_pressed() -> i32 {
     show_output();
+    let _ = librecalc_abi::stay_awake();
     let back = 1 << Key::Back as u8;
     if keys_now() & back == 0 {
         return 0;

@@ -12,7 +12,7 @@ macro_rules! syscall_definitions {
                 copy(env!("CARGO_PKG_VERSION"), buffer)
             }
             0x01 => fn abi_version(buffer: &mut [u8]) -> &str {
-                copy("2.3.0", buffer)
+                copy("2.4.0", buffer)
             }
             0x02 => fn reset() -> () {
                 n0120_hardware::reset()
@@ -134,9 +134,15 @@ macro_rules! syscall_definitions {
                 if owner != 0 {
                     crate::keyboard::sleep_until(owner, next, end);
                 }
-                while n0120_hardware::micros() < end {
+                while next.is_none() && n0120_hardware::micros() < end {
                     n0120_hardware::sleep_until(end.min(crate::keyboard::screen_deadline(false).0));
                 }
+                Ok(())
+            }
+            /// Restarts the time after which the calculator turns itself off, for an app that works
+            /// without keys being pressed.
+            0x42 => fn stay_awake() -> () {
+                crate::keyboard::stay_awake();
                 Ok(())
             }
             0x50 => fn led_set(color: u32) -> () {

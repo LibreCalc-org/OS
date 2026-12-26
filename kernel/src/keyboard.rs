@@ -15,6 +15,8 @@ const FORCE_CLOSE: u64 = 1 << Key::Shift as u8 | 1 << Key::Alpha as u8 | 1 << Ke
 const DIM_AFTER: u64 = 30_000_000;
 const DARK_AFTER: u64 = 60_000_000;
 const DIM_LEVEL: u8 = 2;
+const WORKING: u64 = 5_000_000;
+const KEYS_EVERY: u64 = 50_000;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Shown {
@@ -27,6 +29,8 @@ struct Screen {
     backlight: Backlight,
     level: u8,
     active: u64,
+    awake: u64,
+    waited: u64,
     shown: Shown,
 }
 
@@ -48,11 +52,21 @@ pub fn set_brightness(level: u32) {
                     backlight: Backlight::new(level),
                     level,
                     active: micros(),
+                    awake: 0,
+                    waited: 0,
                     shown: Shown::Bright,
                 })
             }
         }
     });
+}
+
+fn with_screen<R>(change: impl FnOnce(&mut Screen) -> R) -> R {
+    cortex_m::interrupt::free(|cs| change(SCREEN.borrow(cs).borrow_mut().as_mut().unwrap()))
+}
+
+pub fn stay_awake() {
+    with_screen(|screen| screen.awake = micros());
 }
 
 fn auto_off() -> Option<u64> {
@@ -92,21 +106,18 @@ pub fn screen_deadline(key_held: bool) -> (u64, bool) {
         let deadline = match screen.shown {
             Shown::Bright => screen.active + DIM_AFTER,
             Shown::Dim => screen.active + DARK_AFTER,
-            Shown::Dark => auto_off().map_or(u64::MAX, |after| screen.active + after),
+            Shown::Dark => u64::MAX,
         };
         (deadline, woke)
     })
 }
 
-fn sleepy() -> bool {
-    let now = micros();
-    let idle = cortex_m::interrupt::free(|cs| {
-        let screen = SCREEN.borrow(cs).borrow();
-        now.saturating_sub(screen.as_ref().unwrap().active)
-    });
-    auto_off().is_some_and(|after| idle >= after)
-        && !n0120_hardware::usb_powered()
-        && !crate::usb::computer()
+fn off_deadline() -> u64 {
+    if n0120_hardware::usb_powered() || crate::usb::computer() {
+        return u64::MAX;
+    }
+    let used = with_screen(|screen| screen.active.max(screen.awake));
+    auto_off().map_or(u64::MAX, |after| used + after)
 }
 
 fn wait_onoff_released() {
@@ -115,66 +126,78 @@ fn wait_onoff_released() {
     while micros() < end {}
 }
 
-fn standby(level: u8) -> Backlight {
+fn standby() -> bool {
     crate::power::suspend_led();
-    let backlight = n0120_hardware::standby(level);
+    let computer = crate::usb::computer();
+    if computer {
+        crate::usb::disconnect();
+    }
+    let on = n0120_hardware::standby();
+    if computer {
+        crate::usb::connect();
+    }
     crate::led::resume();
-    backlight
+    on
 }
 
-/// Screen off while the charger LED stays alive: the CPU keeps running so the LED can blink,
-/// turn solid when full, and go off when unplugged. Deep standby stops the timer and freezes it.
-fn charging_sleep(level: u8) -> Backlight {
-    wait_onoff_released();
-    n0120_hardware::screen_off();
+/// Keeps the core running with the screen off, for as long as the LED has something to show:
+/// standby stops the timer it blinks with. True when OnOff is pressed.
+fn light_led() -> bool {
     loop {
         crate::power::check_battery();
-        let keep_awake = crate::power::led_animation_active()
-        || crate::power::data_led_active()
-        || (crate::power::charging_led_enabled()
+        let lit = crate::power::led_animation_active()
+            || crate::power::data_led_active()
+            || (crate::power::charging_led_enabled()
                 && n0120_hardware::usb_powered()
                 && (n0120_hardware::battery_is_charging() || n0120_hardware::battery_is_full()));
-        if !keep_awake {
-            // Unplugged (or indicator turned off): normal deep standby, LED already off.
-            return standby(level);
-        }
-        if Key::OnOff.is_pressed(n0120_hardware::read_keyboard()) {
-            wait_onoff_released();
-            return n0120_hardware::screen_on(level);
+        if !lit {
+            return false;
         }
         let end = micros() + 20_000;
         while micros() < end {
             if Key::OnOff.is_pressed(n0120_hardware::read_keyboard()) {
-                break;
+                return true;
             }
         }
     }
 }
 
 fn sleep() {
-    let level = cortex_m::interrupt::free(|cs| SCREEN.borrow(cs).borrow().as_ref().unwrap().level);
-    let charging = n0120_hardware::battery_is_charging();
-    let full = n0120_hardware::battery_is_full();
-    let backlight = if crate::power::charging_led_enabled() && (charging || full) {
-        charging_sleep(level)
-    } else {
-        standby(level)
-    };
-    cortex_m::interrupt::free(|cs| {
-        SCREEN.borrow(cs).replace(Some(Screen {
-            backlight,
-            level,
-            active: micros(),
-            shown: Shown::Bright,
-        }));
+    let level = with_screen(|screen| screen.level);
+    wait_onoff_released();
+    n0120_hardware::screen_off();
+    while !light_led() && !standby() {}
+    let backlight = n0120_hardware::screen_on(level);
+    wait_onoff_released();
+    with_screen(|screen| {
+        (screen.backlight, screen.active, screen.shown) = (backlight, micros(), Shown::Bright);
     });
 }
 
 pub fn wait_event(owner: u32, next: &mut Option<usize>, previous: u64, timeout_us: u32) -> u64 {
-    let end = micros() + u64::from(timeout_us);
-    loop {
+    wait(owner, next, previous, timeout_us, true)
+}
+
+fn wait(
+    owner: u32,
+    next: &mut Option<usize>,
+    previous: u64,
+    timeout_us: u32,
+    auto_off: bool,
+) -> u64 {
+    let start = micros();
+    let end = start + u64::from(timeout_us);
+    let mut dark = with_screen(|screen| {
+        // The result of a long calculation is still to be seen.
+        if screen.shown == Shown::Bright && start.saturating_sub(screen.waited) >= WORKING {
+            screen.active = start;
+        }
+        screen.shown == Shown::Dark
+    });
+    let keys = loop {
         let mut raw = n0120_hardware::read_keyboard();
-        if Key::OnOff.is_pressed(raw) || raw == 0 && sleepy() {
+        let off = if auto_off { off_deadline() } else { u64::MAX };
+        if Key::OnOff.is_pressed(raw) && !dark || raw == 0 && micros() >= off {
             sleep();
             raw = n0120_hardware::read_keyboard();
         }
@@ -185,27 +208,42 @@ pub fn wait_event(owner: u32, next: &mut Option<usize>, previous: u64, timeout_u
             while n0120_hardware::read_keyboard() != 0 {}
             raw = 0;
         }
+        dark = with_screen(|screen| screen.shown == Shown::Dark);
         let keys = update_keys(raw, owner, next);
         if keys != previous || next.is_some() || micros() >= end {
-            return keys;
+            break keys;
         }
         cortex_m::interrupt::free(|_| {
             if crate::usb::computer() == Key::Computer.is_pressed(keys) {
                 wait_for_key_or_deadline(
-                    end.min(screen_deadline).min(crate::power::next_check()),
+                    end.min(screen_deadline)
+                        .min(off)
+                        .min(crate::power::next_check()),
                     raw != 0,
                 );
             }
         });
-    }
+    };
+    with_screen(|screen| screen.waited = micros());
+    keys
 }
 
-/// Waits until `end` like `wait_event`, so that OnOff, auto-off and force-close still work.
+/// Waits until `end` like `wait_event`, so that OnOff and force-close still work. An app that
+/// sleeps is busy: the calculator doesn't turn off.
 pub fn sleep_until(owner: u32, next: &mut Option<usize>, end: u64) {
     let mut keys = u64::MAX;
-    while next.is_none() && micros() < end {
-        let timeout = (end - micros()).min(u32::MAX.into()) as u32;
-        keys = wait_event(owner, next, keys, timeout);
+    while next.is_none() {
+        let now = micros();
+        let left = end.saturating_sub(now);
+        if left == 0 {
+            break;
+        }
+        // Reading all keys takes longer than a short sleep.
+        if left < 2_000 && now < with_screen(|screen| screen.waited) + KEYS_EVERY {
+            n0120_hardware::sleep_until(end);
+        } else {
+            keys = wait(owner, next, keys, left.min(u32::MAX.into()) as u32, false);
+        }
     }
 }
 
