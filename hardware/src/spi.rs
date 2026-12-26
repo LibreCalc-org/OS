@@ -146,6 +146,7 @@ pub fn program_external_flash<const BOOTLOADER: bool>(
             }
             let page = unsafe { core::slice::from_raw_parts(page.as_ptr().cast(), length) };
             leave_memory_mapped()?;
+            clear_block_protection::<BOOTLOADER>()?;
             write_enable()?;
             // Stock firmware tries both quad-program variants for BOM compatibility.
             let offset = address - EXTERNAL_FLASH_START;
