@@ -54,6 +54,7 @@ pub struct Sequences {
     pub definitions: [Definition; 3],
     pub errors: [[Option<Error>; 3]; 3],
     compiled: [Option<Rc<Expr>>; 3],
+    pub circular: [bool; 3],
     defined: [bool; 3],
     initial: [[f64; 2]; 3],
     cache: [Vec<f64>; 3],
@@ -63,8 +64,12 @@ pub struct Sequences {
     depth: u8,
 }
 
+pub fn angle() -> Angle {
+    Angle::from_setting(librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0))
+}
+
 fn shared(name: &str) -> Option<f64> {
-    graphite_ui::shared::variable(name).and_then(|text| value_of(&text))
+    graphite_ui::shared::variable(name).and_then(|text| value_of(&text, angle()))
 }
 
 impl Sequences {
@@ -73,6 +78,7 @@ impl Sequences {
             definitions,
             errors: Default::default(),
             compiled: Default::default(),
+            circular: [false; 3],
             defined: [false; 3],
             initial: [[f64::NAN; 2]; 3],
             cache: Default::default(),
@@ -85,9 +91,7 @@ impl Sequences {
     }
 
     pub fn compile(&mut self) {
-        let angle = Angle::from_setting(
-            librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0),
-        );
+        let angle = angle();
         let constant = shared;
         let names = Names {
             variables: &["n"],
@@ -103,7 +107,9 @@ impl Sequences {
             *errors = Default::default();
             self.cache[index].clear();
             let expr = parse(&definition.expr, &names, angle);
-            self.defined[index] = expr.is_ok();
+            self.circular[index] = definition.kind == Kind::Explicit
+                && expr.as_ref().is_ok_and(|expr| expr.calls(index));
+            self.defined[index] = expr.is_ok() && !self.circular[index];
             self.compiled[index] = expr
                 .map_err(|error| errors[0] = Some(error))
                 .ok()
@@ -175,7 +181,7 @@ impl Sequences {
         };
         self.depth += 1;
         let value = expr.eval_with(&[n as f64], &mut |called, arguments| match *arguments {
-            [index] if libm::fabs(index - libm::round(index)) < 1e-9 => {
+            [index] if libm::fabs(index - libm::round(index)) < 1e-9 && libm::fabs(index) < 1e9 => {
                 self.term(called, libm::round(index) as i64)
             }
             _ => f64::NAN,

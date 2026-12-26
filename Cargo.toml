@@ -26,6 +26,7 @@ members = [
     "ui/library",
     "ui/plot",
     "ui/shared",
+    "usb",
 ]
 resolver = "3"
 
@@ -47,6 +48,7 @@ librecalc-shared = { path = "ui/shared" }
 n0120-hardware = { path = "hardware" }
 librecalc-i18n = { path = "languages" }
 librecalc-abi = { path = "kernel/abi" }
+librecalc-usb = { path = "usb" }
 rlsf = "=0.2.3"
 serde_json = "=1.0.145"
 stm32h7 = { version = "=0.16.0", default-features = false, features = ["critical-section", "rt", "stm32h725"] }

@@ -75,10 +75,12 @@ size_t *ndarray_new_coords(uint8_t ndim) {
     return coords;
 }
 
-void ndarray_rewind_array(uint8_t ndim, uint8_t *array, size_t *shape, int32_t *strides, size_t *coords) {
+uint8_t *ndarray_rewind_array(uint8_t ndim, uint8_t *array, size_t *shape, int32_t *strides, size_t *coords) {
     // resets the data pointer of a single array, whenever an axis is full
     // since we always iterate over the very last axis, we have to keep track of
     // the last ndim-2 axes only
+    // The new position of the data pointer is returned: the pointer is passed in by value,
+    // so the caller has to take it over, as in array = ndarray_rewind_array(ndim, array, ...)
     array -= shape[ULAB_MAX_DIMS - 1] * strides[ULAB_MAX_DIMS - 1];
     array += strides[ULAB_MAX_DIMS - 2];
     for(uint8_t i=1; i < ndim-1; i++) {
@@ -89,9 +91,10 @@ void ndarray_rewind_array(uint8_t ndim, uint8_t *array, size_t *shape, int32_t *
             coords[ULAB_MAX_DIMS - 1 - i] = 0;
             coords[ULAB_MAX_DIMS - 2 - i] += 1;
         } else { // coordinates can change only, if the last coordinate changes
-            return;
+            return array;
         }
     }
+    return array;
 }
 #endif
 
@@ -462,10 +465,11 @@ void ndarray_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_t ki
 void ndarray_assign_elements(ndarray_obj_t *ndarray, mp_obj_t iterable, uint8_t dtype, size_t *idx) {
     // assigns a single row in the tensor
     mp_obj_t item;
+    size_t columns = ndarray->shape[ULAB_MAX_DIMS - 1], length = 0;
     if(ndarray->boolean) {
         uint8_t *array = (uint8_t *)ndarray->array;
         array += *idx;
-        while ((item = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) {
+        while (((item = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) && (++length <= columns)) {
             if(mp_obj_is_true(item)) {
                 *array = 1;
             }
@@ -473,7 +477,7 @@ void ndarray_assign_elements(ndarray_obj_t *ndarray, mp_obj_t iterable, uint8_t 
             (*idx)++;
         }
     } else {
-        while ((item = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) {
+        while (((item = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) && (++length <= columns)) {
             #if ULAB_SUPPORTS_COMPLEX
                 mp_float_t real;
                 mp_float_t imag;
@@ -488,6 +492,10 @@ void ndarray_assign_elements(ndarray_obj_t *ndarray, mp_obj_t iterable, uint8_t 
                 ndarray_set_value(dtype, ndarray->array, (*idx)++, item);
             #endif
         }
+    }
+    // only the first row determined the shape
+    if(length != columns) {
+        mp_raise_ValueError(MP_ERROR_TEXT("rows must have the same length"));
     }
 }
 
@@ -753,7 +761,7 @@ ndarray_obj_t *ndarray_from_iterable(mp_obj_t obj, uint8_t dtype) {
     mp_obj_iter_buf_t iter_buf[ULAB_MAX_DIMS];
     mp_obj_t iterable[ULAB_MAX_DIMS];
     // inspect only the very first element in each dimension; this is fast,
-    // but not completely safe, e.g., length compatibility is not checked
+    // ndarray_assign_elements checks the length of the other rows
     mp_obj_t item = obj;
 
     while(1) {
@@ -1002,7 +1010,9 @@ static ndarray_obj_t *ndarray_view_from_slices(ndarray_obj_t *ndarray, mp_obj_tu
 }
 
 void ndarray_assign_view(ndarray_obj_t *view, ndarray_obj_t *values) {
-    if(values->len == 0) {
+    // A view with ndim == 0 (all indices are integers) refers to a single
+    // element, even though its len is 0, so it must still be assigned.
+    if(((view->ndim > 0) && (view->len == 0)) || (values->len == 0)) {
         return;
     }
     uint8_t ndim = 0;
@@ -1506,8 +1516,10 @@ ndarray_obj_t *ndarray_from_mp_obj(mp_obj_t obj, uint8_t other_type) {
                 if((other_type == NDARRAY_INT8) || (other_type == NDARRAY_INT16)) {
                     if(ivalue < 128) {
                         dtype = NDARRAY_INT8;
-                    } else {
+                    } else if(ivalue < 32768) {
                         dtype = NDARRAY_INT16;
+                    } else {
+                        dtype = NDARRAY_UINT16;
                     }
                 } else { // other_type = 0 is also included here
                     if(ivalue < 256) {
@@ -1574,13 +1586,25 @@ mp_obj_t ndarray_binary_op(mp_binary_op_t _op, mp_obj_t lobj, mp_obj_t robj) {
         op = MP_BINARY_OP_TRUE_DIVIDE;
     }
 
+    bool inplace = (op == MP_BINARY_OP_INPLACE_ADD) || (op == MP_BINARY_OP_INPLACE_MULTIPLY) || (op == MP_BINARY_OP_INPLACE_POWER) ||
+        (op == MP_BINARY_OP_INPLACE_SUBTRACT) || (op == MP_BINARY_OP_INPLACE_TRUE_DIVIDE) || (op == MP_BINARY_OP_INPLACE_MODULO);
+    if(inplace) {
+        // the loops would read elements of an overlapping view that they have already changed
+        if((lhs != rhs) && (lhs->origin == rhs->origin)) {
+            rhs = ndarray_copy_view(rhs);
+        }
+        // such an integer is a uint16 only because it doesn't fit in an int16
+        if(mp_obj_is_int(robj) && (lhs->dtype == NDARRAY_INT16) && (rhs->dtype == NDARRAY_UINT16)) {
+            mp_raise_TypeError(MP_ERROR_TEXT("cannot cast output with casting rule"));
+        }
+    }
+
     uint8_t ndim = 0;
     size_t *shape = m_new0(size_t, ULAB_MAX_DIMS);
     int32_t *lstrides = m_new0(int32_t, ULAB_MAX_DIMS);
     int32_t *rstrides = m_new0(int32_t, ULAB_MAX_DIMS);
     uint8_t broadcastable;
-    if((op == MP_BINARY_OP_INPLACE_ADD) || (op == MP_BINARY_OP_INPLACE_MULTIPLY) || (op == MP_BINARY_OP_INPLACE_POWER) ||
-        (op == MP_BINARY_OP_INPLACE_SUBTRACT) || (op == MP_BINARY_OP_INPLACE_TRUE_DIVIDE)) {
+    if(inplace) {
         broadcastable = ndarray_can_broadcast_inplace(lhs, rhs, rstrides);
     } else {
         broadcastable = ndarray_can_broadcast(lhs, rhs, &ndim, shape, lstrides, rstrides);
@@ -1599,6 +1623,9 @@ mp_obj_t ndarray_binary_op(mp_binary_op_t _op, mp_obj_t lobj, mp_obj_t robj) {
             case MP_BINARY_OP_INPLACE_ADD:
             case MP_BINARY_OP_INPLACE_MULTIPLY:
             case MP_BINARY_OP_INPLACE_SUBTRACT:
+            case MP_BINARY_OP_INPLACE_MODULO:
+            case MP_BINARY_OP_MODULO:
+            case MP_BINARY_OP_FLOOR_DIVIDE:
             case MP_BINARY_OP_ADD:
             case MP_BINARY_OP_MULTIPLY:
             case MP_BINARY_OP_SUBTRACT:
@@ -1795,7 +1822,7 @@ mp_obj_t ndarray_unary_op(mp_unary_op_t op, mp_obj_t self_in) {
                     for(size_t i=0; i < self->len; i++, array++) {
                         if(*array < 0) *array = -(*array);
                     }
-                } else {
+                } else if(self->dtype == NDARRAY_FLOAT) {
                     mp_float_t *array = (mp_float_t *)ndarray->array;
                     for(size_t i=0; i < self->len; i++, array++) {
                         if(*array < 0) *array = -(*array);

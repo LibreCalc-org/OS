@@ -7,7 +7,6 @@ publish = false
 
 [lib]
 crate-type = ["staticlib"]
-test = false
 bench = false
 
 [dependencies]
@@ -16,3 +15,4 @@ librecalc-i18n.workspace = true
 graphite-ui.workspace = true
 librecalc-abi.workspace = true
 librecalc-numeric.workspace = true
+libm = "0.2"

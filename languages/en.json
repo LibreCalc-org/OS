@@ -6,6 +6,8 @@
     "force_closed_why": "SHIFT, ALPHA and HOME close any app.",
     "not_opened": "{app} couldn't open",
     "not_opened_why": "Too many apps open, or memory full.",
+    "files_not_saved": "{app}: files not saved",
+    "long_name_why": "A file name is longer than 60 bytes.",
     "not_saved": "Not saved",
     "not_saved_why": "Free up space in Settings > Storage."
   },
@@ -26,6 +28,7 @@
     "delete_title": "Delete {app}?",
     "delete_why": "A computer asked to delete this app.",
     "delete_lost": "It can only be restored by installing it again.",
+    "delete_older": "This older copy can go. Its saved files stay.",
     "deleting": "Deleting {app}",
     "preparing": "Preparing to install {app}",
     "delete": "Delete",
@@ -118,7 +121,8 @@
       "Singular matrix",
       "Out of memory",
       "Overflow",
-      "Invalid arguments"
+      "Invalid arguments",
+      "Interrupted"
     ]
   },
   "chemistry": {
@@ -248,7 +252,7 @@
     "clock": "Clock",
     "stopwatch": "Stopwatch",
     "running": "Running...",
-    "paused": "Paused",
+    "paused_reset": "Paused  Backspace: Reset",
     "ready": "Ready"
   },
   "elements": {
@@ -283,8 +287,7 @@
     "density": "rho (Density)",
     "electron_affinity": "Eea (Electron affinity)",
     "ionisation": "Ei (Ionisation energy)",
-    "conditions": "Values given for T = 0 °C and P = 1 atm",
-    "conditions_note": "(density and pressure at room temperature)."
+    "conditions": "Values at room temperature and 1 atm"
   },
   "redox": {
     "input_placeholder": "E.g. MnO4- + Fe2+ -> Mn2+ + Fe3+",
@@ -292,6 +295,7 @@
     "insert": "Insert species / element",
     "clear": "Clear equation",
     "pairs": "Redox pairs (Ox / Red)",
+    "unbalanced": "Can't be balanced as written",
     "half_equations": "Half-equations",
     "spectators": "Spectator species",
     "none": "None",
@@ -303,7 +307,7 @@
     "search": "Search (e.g. Cu, Iron...)",
     "atom_title": "Subscript & charge",
     "subscript": "Subscript (atoms)",
-    "electrons": "Electrons",
+    "charge": "Charge",
     "append_hint": "Append to build C3H8, CO2...",
     "append": "Append to molecule",
     "insert_equation": "Insert into equation",
@@ -354,6 +358,11 @@
     "reset_message": "Settings only; apps stay.",
     "reset": "Reset",
     "contributors": "Contributors",
+    "roles": [
+      "Lead developer",
+      "Contributor",
+      "Former developer"
+    ],
     "radians": "Radians",
     "degrees": "Degrees",
     "gradians": "Gradians",
@@ -363,13 +372,6 @@
     "engineering": "Engineering",
     "result_format": "Result format",
     "precision": "Significant figs",
-    "natural": "Natural",
-    "linear": "Linear",
-    "input_format": "Input format",
-    "real": "Real",
-    "cartesian": "Cartesian",
-    "polar": "Polar",
-    "complex_format": "Complex format",
     "light_theme": "Light theme",
     "accent": "Accent color",
     "accents": ["Blue", "Violet", "Green", "Orange", "Rose"],
@@ -435,6 +437,7 @@
       "Molar concentration",
       "Density",
       "Molar mass",
+      "Electric current",
       "Derived quantity"
     ]
   },
@@ -460,6 +463,9 @@
     "unknown": "Unknown name: {name}",
     "too_complex": "Too complex",
     "circular": "Circular definition",
+    "undefined": "{name}(x) has no valid expression",
+    "window_refused": "Numbers needed, with min below max",
+    "table_refused": "Numbers needed, and a step other than 0",
     "hide": "Hide",
     "show": "Show",
     "clear": "Clear",
@@ -520,6 +526,8 @@
     "syntax": "Syntax error",
     "unknown": "Unknown name: {name}",
     "complex": "Too complex",
+    "circular": "Uses itself: choose a recursive type",
+    "range": "A whole number from {from} to {to}",
     "switch": "Tabs",
     "open": "Open",
     "quit": "Quit",
@@ -539,6 +547,7 @@
       "Regression"
     ],
     "second": "N/Y",
+    "full": "The table is full: 100 rows",
     "series": "Series",
     "invalid": "Invalid number",
     "one_var": [
@@ -571,11 +580,12 @@
     ],
     "errors": [
       "No data in this series",
-      "A frequency is negative",
+      "Negative N/Y: used as Y, not as frequency",
       "Not enough distinct points",
       "This model needs x > 0",
       "This model needs y > 0",
-      "Needs Y values: fill column N/Y"
+      "Needs Y values: fill column N/Y",
+      "Too many bins: choose a larger width"
     ],
     "model": "Model",
     "models": [
@@ -645,7 +655,8 @@
       "",
       "double",
       "triple",
-      "quadruple"
+      "quadruple",
+      "quintuple"
     ],
     "interval": "Search interval",
     "leading_zero": "The leading coefficient is 0.",
@@ -653,6 +664,8 @@
     "no_solution": "No solution.",
     "infinite": "Infinitely many solutions.",
     "no_root": "No solution in this interval.",
+    "always": "Every x in this interval is a solution.",
+    "more": "Only the first 100 solutions are shown.",
     "bad_interval": "x min must be less than x max.",
     "empty": "Type an equation in x.",
     "syntax": "Syntax error.",
@@ -739,6 +752,8 @@
     "name_taken": "A script already has this name",
     "storage_full": "Not enough storage to save the script",
     "script_too_large": "The script is larger than 32 KiB",
+    "not_saved": "Not saved",
+    "discard": "Discard",
     "no_memory": "Not enough memory to start Python"
   },
   "browser": {

@@ -1,0 +1,55 @@
+--- a/py/compile.c
++++ b/py/compile.c
+@@ -2811,6 +2811,7 @@
+ };
+ 
+ static void compile_node(compiler_t *comp, mp_parse_node_t pn) {
++    mp_cstack_check(); // LibreCalc: deeply nested expressions
+     if (MP_PARSE_NODE_IS_NULL(pn)) {
+         // pass
+     } else if (MP_PARSE_NODE_IS_SMALL_INT(pn)) {
+--- a/py/formatfloat.c
++++ b/py/formatfloat.c
+@@ -327,6 +327,11 @@
+     if (prec == MP_FLOAT_REPR_PREC) {
+         prec = MAX_MANTISSA_DIGITS;
+         max_exp_zeros = 16;
++        if (!fp_iszero(f)) { // LibreCalc: the shortest digits that give f back
++            int num_digits, exponent;
++            mp_large_float_uint_t shortest = lc_python_shortest(f, &num_digits, &exponent);
++            return buf - buf_entry + mp_format_mantissa(shortest, UINT64_MAX, buf, buf, num_digits, max_exp_zeros, 0, 0, exponent, fmt_flags);
++        }
+     }
+ 
+     // Precompute the exact decimal exponent of f, such that
+--- a/py/obj.c
++++ b/py/obj.c
+@@ -222,6 +222,7 @@
+     mp_obj_t local_true = (op == MP_BINARY_OP_NOT_EQUAL) ? mp_const_false : mp_const_true;
+     mp_obj_t local_false = (op == MP_BINARY_OP_NOT_EQUAL) ? mp_const_true : mp_const_false;
+     int pass_number = 0;
++    mp_cstack_check(); // LibreCalc: deeply nested tuples and lists
+ 
+     // Shortcut for very common cases
+     if (o1 == o2 &&
+--- a/py/parsenum.c
++++ b/py/parsenum.c
+@@ -375,7 +375,7 @@
+     exp_val += exp_extra + trailing_zeros_intg;
+ 
+     // At this point, we just need to multiply the mantissa by its base 10 exponent.
+-    *res = (mp_float_t)mp_decimal_exp(mantissa, exp_val);
++    *res = lc_python_decimal(mantissa, exp_val); // LibreCalc: rounded correctly
+ 
+     return str;
+ }
+--- a/py/runtime.c
++++ b/py/runtime.c
+@@ -299,6 +299,7 @@
+ }
+ 
+ mp_obj_t mp_unary_op(mp_unary_op_t op, mp_obj_t arg) {
++    mp_cstack_check(); // LibreCalc: the hash of deeply nested tuples
+     DEBUG_OP_printf("unary " UINT_FMT " %q %p\n", op, mp_unary_op_method_name[op], arg);
+ 
+     if (op == MP_UNARY_OP_NOT) {

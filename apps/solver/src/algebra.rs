@@ -1,70 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use alloc::{format, string::String, vec, vec::Vec};
-use core::ops::{Add, Div, Mul, Neg, Sub};
-use librecalc_numeric::{format, solve};
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Complex {
-    pub re: f64,
-    pub im: f64,
-}
-
-impl Complex {
-    pub const fn new(re: f64, im: f64) -> Self {
-        Complex { re, im }
-    }
-
-    pub fn abs(self) -> f64 {
-        libm::hypot(self.re, self.im)
-    }
-
-    fn conj(self) -> Self {
-        Complex::new(self.re, -self.im)
-    }
-}
-
-impl Add for Complex {
-    type Output = Complex;
-    fn add(self, o: Complex) -> Complex {
-        Complex::new(self.re + o.re, self.im + o.im)
-    }
-}
-
-impl Sub for Complex {
-    type Output = Complex;
-    fn sub(self, o: Complex) -> Complex {
-        Complex::new(self.re - o.re, self.im - o.im)
-    }
-}
-
-impl Mul for Complex {
-    type Output = Complex;
-    fn mul(self, o: Complex) -> Complex {
-        Complex::new(
-            self.re * o.re - self.im * o.im,
-            self.re * o.im + self.im * o.re,
-        )
-    }
-}
-
-impl Div for Complex {
-    type Output = Complex;
-    fn div(self, o: Complex) -> Complex {
-        let d = o.re * o.re + o.im * o.im;
-        Complex::new(
-            (self.re * o.re + self.im * o.im) / d,
-            (self.im * o.re - self.re * o.im) / d,
-        )
-    }
-}
-
-impl Neg for Complex {
-    type Output = Complex;
-    fn neg(self) -> Complex {
-        Complex::new(-self.re, -self.im)
-    }
-}
+pub use librecalc_numeric::roots::Complex;
+use librecalc_numeric::{format, roots::complex_roots, solve};
 
 pub fn complex_text(z: Complex, digits: usize) -> String {
     let size = libm::fabs(z.im);
@@ -94,197 +32,29 @@ pub fn snap(x: f64) -> f64 {
     }
 }
 
-fn eval(c: &[f64], z: Complex) -> Complex {
-    c.iter().rev().fold(Complex::new(0.0, 0.0), |sum, &k| {
-        sum * z + Complex::new(k, 0.0)
-    })
-}
-
-fn derive(c: &[f64]) -> Vec<f64> {
-    c.iter()
-        .enumerate()
-        .skip(1)
-        .map(|(k, &v)| v * k as f64)
-        .collect()
-}
-
-fn polish(c: &[f64], d: &[f64], mut z: Complex) -> Complex {
-    let mut value = eval(c, z).abs();
-    for _ in 0..20 {
-        let slope = eval(d, z);
-        if value == 0.0 || slope.abs() == 0.0 {
-            break;
-        }
-        let next = z - eval(c, z) / slope;
-        let next_value = eval(c, next).abs();
-        if !(next_value < value) {
-            break;
-        }
-        (z, value) = (next, next_value);
-    }
-    z
-}
-
 /// Every root of the polynomial with these coefficients (constant first, the last one not 0),
 /// with its multiplicity: real ones first, ascending, then conjugate pairs, `+` first.
-/// Tiny imaginary parts and near-integers are rounded away.
+/// Near-integers are rounded.
 pub fn polynomial_roots(c: &[f64]) -> Vec<(Complex, usize)> {
-    let n = c.len().saturating_sub(1);
-    let d = derive(c);
-    let found: Vec<Complex> = match n {
-        0 => Vec::new(),
-        1 => vec![Complex::new(-c[0] / c[1], 0.0)],
-        2 => quadratic(c[2], c[1], c[0]).to_vec(),
-        _ => durand_kerner(c),
-    };
-    // Exact from the real side: a real root found by sign changes, Newton-refined, beats the
-    // complex iteration (which only gets multiple roots to √ε or ∛ε).
-    let real: Vec<f64> = solve::polynomial_roots(c)
-        .into_iter()
-        .map(|x| polish(c, &d, Complex::new(x, 0.0)).re)
-        .collect();
-    let scale = found.iter().fold(1.0f64, |m, z| m.max(z.abs()));
-    // A multiple root comes out as a small cluster, whose centre is accurate: (sum, count).
-    let mut clusters: Vec<(Complex, usize)> = Vec::new();
-    for z in found {
-        let near = real
-            .iter()
-            .copied()
-            .min_by(|a, b| libm::hypot(z.re - a, z.im).total_cmp(&libm::hypot(z.re - b, z.im)));
-        let z = match near {
-            Some(r) if libm::hypot(z.re - r, z.im) <= 1e-4 * libm::fabs(r).max(1.0) => {
-                Complex::new(r, 0.0)
-            }
-            _ => z,
-        };
-        let close = |(sum, count): &&mut (Complex, usize)| {
-            let centre = *sum / Complex::new(*count as f64, 0.0);
-            (centre - z).abs() <= 1e-5 * centre.abs().max(1.0)
-        };
-        match clusters.iter_mut().find(close) {
-            Some((sum, count)) => (*sum, *count) = (*sum + z, *count + 1),
-            None => clusters.push((z, 1)),
-        }
+    let c: Vec<Complex> = c.iter().map(|&k| Complex::new(k, 0.0)).collect();
+    let mut roots = complex_roots(&c);
+    for (z, _) in &mut roots {
+        *z = Complex::new(snap(z.re), snap(z.im));
     }
-    let tiny = |x: f64| libm::fabs(x) <= 1e-12 * scale;
-    let mut roots: Vec<(Complex, usize)> = clusters
-        .into_iter()
-        .map(|(sum, count)| {
-            // A root of multiplicity m is a simple root of the (m−1)th derivative.
-            let mut q = c.to_vec();
-            for _ in 1..count {
-                q = derive(&q);
-            }
-            let z = polish(&q, &derive(&q), sum / Complex::new(count as f64, 0.0));
-            let z = if libm::fabs(z.im) <= 1e-10 * scale {
-                Complex::new(polish(c, &d, Complex::new(z.re, 0.0)).re, 0.0)
-            } else {
-                z
-            };
-            let part = |x: f64| if tiny(x) { 0.0 } else { snap(x) };
-            (Complex::new(part(z.re), part(z.im)), count)
-        })
-        .collect();
-    roots.sort_by(|(a, _), (b, _)| {
-        (a.im != 0.0)
-            .cmp(&(b.im != 0.0))
-            .then(a.re.total_cmp(&b.re))
-            .then(b.im.total_cmp(&a.im))
-    });
     // Conjugates exactly: each one below the axis mirrors the one above it.
     let upper: Vec<(Complex, usize)> = roots.iter().copied().filter(|(z, _)| z.im > 0.0).collect();
     if upper.len() == roots.iter().filter(|(z, _)| z.im < 0.0).count() {
         roots.retain(|(z, _)| z.im == 0.0);
-        for (z, count) in upper {
-            roots.extend([(z, count), (z.conj(), count)]);
-        }
+        roots.extend(upper.into_iter().flat_map(|(z, m)| [(z, m), (z.conj(), m)]));
     }
+    roots.sort_unstable_by(|(a, _), (b, _)| {
+        (a.im != 0.0)
+            .cmp(&(b.im != 0.0))
+            .then(a.re.total_cmp(&b.re))
+            .then(b.im.abs().total_cmp(&a.im.abs()))
+            .then(b.im.total_cmp(&a.im))
+    });
     roots
-}
-
-fn quadratic(a: f64, b: f64, k: f64) -> [Complex; 2] {
-    let delta = b * b - 4.0 * a * k;
-    if delta >= 0.0 {
-        let q = -0.5 * (b + libm::copysign(libm::sqrt(delta), b));
-        let (x1, x2) = if q == 0.0 { (0.0, 0.0) } else { (q / a, k / q) };
-        [Complex::new(x1.min(x2), 0.0), Complex::new(x1.max(x2), 0.0)]
-    } else {
-        let re = -b / (2.0 * a);
-        let im = libm::sqrt(-delta) / (2.0 * libm::fabs(a));
-        [Complex::new(re, im), Complex::new(re, -im)]
-    }
-}
-
-fn durand_kerner(c: &[f64]) -> Vec<Complex> {
-    let n = c.len() - 1;
-    let lead = c[n];
-    let monic: Vec<f64> = c.iter().map(|&k| k / lead).collect();
-    let radius = 1.0 + monic[..n].iter().fold(0.0f64, |m, &k| m.max(libm::fabs(k)));
-    // Starting points spread on a spiral, none of them real or symmetric.
-    let seed = Complex::new(0.4, 0.9);
-    let mut z: Vec<Complex> = Vec::with_capacity(n);
-    let mut power = Complex::new(1.0, 0.0);
-    for _ in 0..n {
-        z.push(power * Complex::new(radius.min(10.0), 0.0));
-        power = power * seed;
-    }
-    for _ in 0..500 {
-        let mut moved = 0.0f64;
-        for i in 0..n {
-            let mut denominator = Complex::new(1.0, 0.0);
-            for j in 0..n {
-                if i != j {
-                    denominator = denominator * (z[i] - z[j]);
-                }
-            }
-            if denominator.abs() == 0.0 {
-                denominator = Complex::new(1e-12, 0.0);
-            }
-            let step = eval(&monic, z[i]) / denominator;
-            z[i] = z[i] - step;
-            moved = moved.max(step.abs() / z[i].abs().max(1.0));
-        }
-        if moved <= 1e-15 {
-            break;
-        }
-    }
-    let d = derive(c);
-    z.into_iter().map(|z| polish(c, &d, z)).collect()
-}
-
-pub fn rank(rows: &[Vec<f64>]) -> usize {
-    // Each row scaled to its largest entry, so that equations of different sizes, like
-    // 2E11·x = 1 and y = 2, are judged alike.
-    let mut a: Vec<Vec<f64>> = rows
-        .iter()
-        .map(|row| {
-            let size = row.iter().fold(0.0f64, |m, &v| m.max(libm::fabs(v)));
-            let size = if size > 0.0 { size } else { 1.0 };
-            row.iter().map(|v| v / size).collect()
-        })
-        .collect();
-    let columns = a.first().map_or(0, Vec::len);
-    let mut rank = 0;
-    for col in 0..columns {
-        if rank == a.len() {
-            break;
-        }
-        let pivot = (rank..a.len())
-            .max_by(|&i, &j| libm::fabs(a[i][col]).total_cmp(&libm::fabs(a[j][col])))
-            .unwrap_or(rank);
-        if libm::fabs(a[pivot][col]) <= 1e-10 {
-            continue;
-        }
-        a.swap(rank, pivot);
-        for row in rank + 1..a.len() {
-            let factor = a[row][col] / a[rank][col];
-            for k in col..columns {
-                a[row][k] -= factor * a[rank][k];
-            }
-        }
-        rank += 1;
-    }
-    rank
 }
 
 #[derive(PartialEq, Debug)]
@@ -295,63 +65,123 @@ pub enum System {
 }
 
 pub fn linear_system(matrix: &[Vec<f64>], rhs: &[f64]) -> System {
-    let augmented: Vec<Vec<f64>> = matrix
+    let n = rhs.len();
+    let mut a: Vec<Vec<f64>> = matrix
         .iter()
         .zip(rhs)
         .map(|(row, &b)| row.iter().copied().chain([b]).collect())
         .collect();
-    let (r, ra) = (rank(matrix), rank(&augmented));
-    if r == rhs.len() {
-        if let Some(x) =
-            solve::linear_system(matrix, rhs).filter(|x| x.iter().all(|v| v.is_finite()))
-        {
-            return System::Unique(x.into_iter().map(snap).collect());
+    let scales = solve::equilibrate(&mut a, n);
+    // The size of the numbers behind each right-hand side, to tell a 0 from what rounding leaves.
+    let mut sizes: Vec<f64> = a.iter().map(|row| libm::fabs(row[n])).collect();
+    let mut order: Vec<usize> = (0..n).collect();
+    let mut rank = 0;
+    while rank < n {
+        let (mut row, mut col) = (rank, rank);
+        for i in rank..n {
+            for j in rank..n {
+                if libm::fabs(a[i][j]) > libm::fabs(a[row][col]) {
+                    (row, col) = (i, j);
+                }
+            }
         }
-    }
-    if ra > r {
-        System::None
-    } else {
-        System::Infinite
-    }
-}
-
-pub const SAMPLES: usize = 2000;
-
-pub fn solutions(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, limit: usize) -> Vec<f64> {
-    let mut found = solve::roots(f, a, b, SAMPLES, limit);
-    let step = (b - a) / SAMPLES as f64;
-    let mut sizes: Vec<f64> = (0..=SAMPLES)
-        .map(|i| libm::fabs(f(a + step * i as f64)))
-        .filter(|v| v.is_finite())
-        .collect();
-    librecalc_numeric::sort_f64(&mut sizes);
-    let typical = sizes.get(sizes.len() / 2).copied().unwrap_or(1.0);
-    let tolerance = 1e-9 * (1.0 + typical);
-    for (x, y) in solve::extrema(&mut |x| libm::fabs(f(x)), a, b, SAMPLES, false, limit) {
-        if found.len() >= limit {
+        if !(libm::fabs(a[row][col]) > 1e-13) {
             break;
         }
-        if y <= tolerance && !found.iter().any(|r| libm::fabs(r - x) <= 2.0 * step) {
-            found.push(x);
+        a.swap(rank, row);
+        sizes.swap(rank, row);
+        order.swap(rank, col);
+        a.iter_mut().for_each(|row| row.swap(rank, col));
+        for i in rank + 1..n {
+            let factor = a[i][rank] / a[rank][rank];
+            for j in rank..=n {
+                a[i][j] -= factor * a[rank][j];
+            }
+            sizes[i] += libm::fabs(factor) * sizes[rank];
+        }
+        rank += 1;
+    }
+    if (rank..n).any(|i| libm::fabs(a[i][n]) > 1e-12 * sizes[i]) {
+        return System::None;
+    }
+    if rank < n {
+        return System::Infinite;
+    }
+    let mut x = vec![0.0; n];
+    for i in (0..n).rev() {
+        let known: f64 = (i + 1..n).map(|j| a[i][j] * x[order[j]]).sum();
+        x[order[i]] = (a[i][n] - known) / a[i][i];
+    }
+    System::Unique(
+        x.iter()
+            .zip(scales)
+            .map(|(x, scale)| snap(x * scale))
+            .collect(),
+    )
+}
+
+const SAMPLES: usize = 2000;
+
+pub fn solutions(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, limit: usize) -> Vec<(f64, f64)> {
+    let roots = solve::roots(f, a, b, SAMPLES, limit);
+    // (x+1)² - x² - 2x - 1 isn't exactly 0 everywhere.
+    let mut rounding: f64 = 0.0;
+    for i in 0..=50 {
+        let x = a + (b - a) * f64::from(i) / 50.0;
+        let ulp = f64::EPSILON * libm::fabs(x);
+        let (y, beside) = (f(x), f(x + ulp));
+        if y.is_finite() && beside.is_finite() {
+            rounding = rounding.max(libm::fabs(y - beside));
         }
     }
-    librecalc_numeric::sort_f64(&mut found);
-    found
-        .into_iter()
-        .map(|x| {
-            let n = snap(x);
-            if n != x && libm::fabs(f(n)) <= libm::fabs(f(x)) {
-                n
-            } else {
-                x
+    let mut zero_between = |from: f64, to: f64| {
+        to > from
+            && (1..16)
+                .all(|i| libm::fabs(f(from + (to - from) * f64::from(i) / 16.0)) <= 16.0 * rounding)
+    };
+    let mut found: Vec<(f64, f64)> = Vec::new();
+    let mut last = a;
+    for (index, &x) in roots.iter().enumerate() {
+        if zero_between(last, x) {
+            match found.last_mut() {
+                Some(range) if index > 0 => range.1 = x,
+                _ => found.push((last, x)),
             }
-        })
-        .collect()
+        } else {
+            found.push((x, x));
+        }
+        last = x;
+    }
+    if zero_between(last, b) {
+        match found.last_mut() {
+            Some(range) => range.1 = b,
+            None => found.push((a, b)),
+        }
+    }
+    for (from, to) in &mut found {
+        if from != to {
+            continue;
+        }
+        let n = snap(*from);
+        if n != *from && libm::fabs(f(n)) <= libm::fabs(f(*from)) {
+            (*from, *to) = (n, n);
+        }
+    }
+    found
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roots_in_order() {
+        let i = |im| Complex::new(0.0, im);
+        assert_eq!(
+            polynomial_roots(&[4.0, -8.0, 5.0, -2.0, 1.0]),
+            [(Complex::new(1.0, 0.0), 2), (i(2.0), 1), (i(-2.0), 1)]
+        );
+    }
 
     #[test]
     fn equations_of_different_sizes_have_a_unique_solution() {
@@ -363,5 +193,54 @@ mod tests {
         let singular = [vec![1.0, 2.0], vec![2.0, 4.0]];
         assert_eq!(linear_system(&singular, &[1.0, 2.0]), System::Infinite);
         assert_eq!(linear_system(&singular, &[1.0, 3.0]), System::None);
+    }
+
+    #[test]
+    fn systems_with_large_and_small_numbers() {
+        let solve = |matrix: &[[f64; 3]], rhs: &[f64]| {
+            let matrix: Vec<Vec<f64>> =
+                matrix.iter().map(|row| row[..rhs.len()].to_vec()).collect();
+            linear_system(&matrix, rhs)
+        };
+        let two = [[1.0, 1.0, 0.0], [1.0, -1.0, 0.0]];
+        assert_eq!(solve(&two, &[3e12, 1e12]), System::Unique(vec![2e12, 1e12]));
+        let same = [[1.0, 1.0, 0.0], [1.0, 1.0, 0.0]];
+        assert_eq!(solve(&same, &[1e11, 2e11]), System::None);
+        assert_eq!(solve(&same, &[1e11, 1e11]), System::Infinite);
+        assert_eq!(solve(&[[0.0; 3]; 2], &[0.0, 0.0]), System::Infinite);
+        assert_eq!(solve(&[[0.0; 3]; 2], &[0.0, 1.0]), System::None);
+        assert_eq!(
+            solve(&[[0.1, 0.2, 0.0], [0.3, 0.6, 0.0]], &[0.1, 0.3]),
+            System::Infinite
+        );
+        let parabola = [2010.0, 2015.0, 2020.0].map(|x| [x * x, x, 1.0]);
+        let System::Unique(x) = solve(&parabola, &[5.0, 8.0, 16.0]) else {
+            panic!("not unique");
+        };
+        assert!((x[0] - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ranges_of_solutions() {
+        let find = |f: &mut dyn FnMut(f64) -> f64| solutions(f, -10.0, 10.0, 100);
+        assert_eq!(
+            find(&mut |x| (x + 1.0) * (x + 1.0) - (x * x + 2.0 * x + 1.0)),
+            [(-10.0, 10.0)]
+        );
+        assert_eq!(find(&mut |_| 0.0), [(-10.0, 10.0)]);
+        assert_eq!(
+            find(&mut |x: f64| x.sin().powi(2) + x.cos().powi(2) - 1.0),
+            [(-10.0, 10.0)]
+        );
+        assert_eq!(find(&mut |x: f64| x.abs() - x), [(0.0, 10.0)]);
+        assert_eq!(find(&mut |x: f64| x.abs() + x), [(-10.0, 0.0)]);
+        assert_eq!(
+            find(&mut |x| x * x * x - x),
+            [(-1.0, -1.0), (0.0, 0.0), (1.0, 1.0)]
+        );
+        assert_eq!(find(&mut |x| x * x + 1.0), []);
+        assert_eq!(find(&mut |x| x * x - 6.0 * x + 9.0), [(3.0, 3.0)]);
+        assert_eq!(find(&mut |x: f64| (20.0 * x).sin()).len(), 100);
+        assert_eq!(find(&mut |x| 1e-20 * (x * x + 1.0)), []);
     }
 }

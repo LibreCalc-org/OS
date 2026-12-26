@@ -43,15 +43,27 @@ pub fn set(key: &[u8], value: &[u8]) -> Result<(), Error> {
             None if store.count == MAX_KEYS => return Err(Error::ENOSPC),
             _ => {}
         }
-        let at = append(store, key, false, value)?;
-        match slot {
-            Some(slot) => store.records[slot] = at,
-            None => {
-                store.records[store.count] = at;
-                store.count += 1;
+        let size = RECORD + (key.len() + value.len()) as u32;
+        if store.cursor + size <= store.half + HALF
+            && let Ok(at) = append(store, key, false, value)
+        {
+            match slot {
+                Some(slot) => store.records[slot] = at,
+                None => {
+                    store.records[store.count] = at;
+                    store.count += 1;
+                }
             }
+            return Ok(());
         }
-        Ok(())
+        let live: u32 = (0..store.count)
+            .filter(|&index| Some(index) != slot)
+            .map(|index| parts(store.records[index]).3 - store.records[index])
+            .sum();
+        if HEADER + live + size > HALF {
+            return Err(Error::ENOSPC);
+        }
+        compact(store, Some((slot, key, value)))
     })
 }
 
@@ -62,12 +74,12 @@ pub fn del(key: &[u8]) -> Result<(), Error> {
         store.records.copy_within(slot + 1..=store.count, slot);
         // A record marks the deletion. Without room for one, moving to the other half without
         // the key deletes it.
-        if store.cursor + RECORD + key.len() as u32 <= store.half + HALF {
-            append(store, key, true, &[])?;
-        } else {
-            compact(store);
+        if store.cursor + RECORD + key.len() as u32 <= store.half + HALF
+            && append(store, key, true, &[]).is_ok()
+        {
+            return Ok(());
         }
-        Ok(())
+        compact(store, None)
     })
 }
 
@@ -117,8 +129,10 @@ fn with<R>(operation: impl FnOnce(&mut Store) -> Result<R, Error>) -> Result<R, 
             .max();
         // Moving to the other half starts an empty store when there is none, and leaves behind
         // the record a power cut left half written.
-        if !newest.is_some_and(|(generation, half)| load(&mut store, half, generation)) {
-            compact(&mut store);
+        if !newest.is_some_and(|(generation, half)| load(&mut store, half, generation))
+            && compact(&mut store, None).is_err()
+        {
+            store.cursor = store.half + HALF; // The next write tries again.
         }
         store
     });
@@ -127,34 +141,37 @@ fn with<R>(operation: impl FnOnce(&mut Store) -> Result<R, Error>) -> Result<R, 
     result
 }
 
-/// Adds a record at the end of the log, after moving to the other half when this one is full.
+/// Adds a record at the end of the log, which must have room for it.
 fn append(store: &mut Store, key: &[u8], deleted: bool, value: &[u8]) -> Result<u32, Error> {
-    let size = RECORD + (key.len() + value.len()) as u32;
-    if store.cursor + size > store.half + HALF {
-        let live: u32 = store.records[..store.count]
-            .iter()
-            .map(|&at| parts(at).3 - at)
-            .sum();
-        if HEADER + live + size > HALF {
-            return Err(Error::ENOSPC);
-        }
-        compact(store);
-    }
     let at = store.cursor;
+    // A damaged record hides all that follow: after one, writes go to the other half.
+    store.cursor = store.half + HALF;
+    store.cursor = write(at, key, deleted, value)?;
+    Ok(at)
+}
+
+fn write(at: u32, key: &[u8], deleted: bool, value: &[u8]) -> Result<u32, Error> {
     let mut header = [key.len() as u8, deleted.into(), 0, 0, 0, 0, 0, 0];
     header[2..4].copy_from_slice(&(value.len() as u16).to_le_bytes());
     let sum = crc(crc(crc(!0, &header[..4]), key), value);
     header[4..].copy_from_slice(&sum.to_le_bytes());
-    program(at, &header);
-    program(at + RECORD, key);
-    program(at + RECORD + key.len() as u32, value);
-    store.cursor = at + size;
-    Ok(at)
+    program_checked(at, &header)?;
+    program_checked(at + RECORD, key)?;
+    let start = at + RECORD + key.len() as u32;
+    program_checked(start, value)?;
+    Ok(start + value.len() as u32)
 }
 
-/// Copies the live records into the other half, erased first, and moves there. The header goes
-/// last, its magic last of all: until then, a power cut leaves this half in use.
-fn compact(store: &mut Store) {
+fn program_checked(at: u32, data: &[u8]) -> Result<(), Error> {
+    program(at, data);
+    let written = bytes(at, data.len() as u32) == data;
+    written.then_some(()).ok_or(Error::EIO)
+}
+
+/// Copies the live records into the other half, erased first, and moves there, with `new` (a key
+/// and its value) in place of the record in its slot, or after the others. The header goes last,
+/// its magic last of all: until then, a power cut leaves this half in use.
+fn compact(store: &mut Store, new: Option<(Option<usize>, &[u8], &[u8])>) -> Result<(), Error> {
     let target = if store.half == STORAGE_START {
         STORAGE_START + HALF
     } else {
@@ -164,15 +181,24 @@ fn compact(store: &mut Store) {
         flash::erase_block(block);
     }
     let mut cursor = target + HEADER;
-    for &at in &store.records[..store.count] {
-        let size = parts(at).3 - at;
-        program(cursor, bytes(at, size));
-        cursor += size;
+    for (index, &at) in store.records[..store.count].iter().enumerate() {
+        cursor = match new {
+            Some((Some(slot), key, value)) if slot == index => write(cursor, key, false, value)?,
+            _ => {
+                let size = parts(at).3 - at;
+                program_checked(cursor, bytes(at, size))?;
+                cursor + size
+            }
+        };
+    }
+    if let Some((None, key, value)) = new {
+        write(cursor, key, false, value)?;
     }
     let generation = store.generation + 1;
-    program(target + 4, &generation.to_le_bytes());
-    program(target, MAGIC);
+    program_checked(target + 4, &generation.to_le_bytes())?;
+    program_checked(target, MAGIC)?;
     load(store, target, generation);
+    Ok(())
 }
 
 fn load(store: &mut Store, half: u32, generation: u32) -> bool {

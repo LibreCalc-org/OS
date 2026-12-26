@@ -8,6 +8,7 @@ mod dfu;
 mod epsilon_compat;
 
 use core::{fmt::Write, ptr::read_volatile};
+use cortex_m::peripheral::DWT;
 use cortex_m_rt::entry;
 use embedded_graphics::{
     mono_font::{MonoTextStyle, ascii::FONT_9X18},
@@ -20,12 +21,62 @@ use embedded_sprites_macro::include_png_as_rgb565;
 use n0120_hardware::{
     Backlight, Console, Display, EXTERNAL_FLASH_END, EXTERNAL_FLASH_START, Key, Led, STOCK_CPU_MHZ,
     battery_is_charging, battery_percentage, battery_voltage, initialize_battery,
-    initialize_keyboard, initialize_system, pcb_revision, read_keyboard,
+    initialize_keyboard, initialize_system, pcb_revision, power_off, read_keyboard,
+    restart_battery,
 };
 use stm32h7::stm32h725::{DBGMCU, FLASH};
 
 static LOGO: [u16; 48 * 48] = include_png_as_rgb565!("assets/logo.png");
 static TEXT: [u16; 211 * 32] = include_png_as_rgb565!("assets/text.png");
+
+const DIM_AFTER: u64 = 60 * STOCK_CPU_MHZ as u64 * 1_000_000;
+const OFF_AFTER: u64 = 5 * DIM_AFTER;
+const DIM_LEVEL: u8 = 2;
+
+struct Idle {
+    backlight: Backlight,
+    cycles: u64,
+    last: u32,
+    dim: bool,
+}
+
+impl Idle {
+    fn new(backlight: Backlight) -> Self {
+        let mut core = unsafe { cortex_m::Peripherals::steal() };
+        core.DCB.enable_trace();
+        DWT::unlock();
+        core.DWT.enable_cycle_counter();
+        Self {
+            backlight,
+            cycles: 0,
+            last: DWT::cycle_count(),
+            dim: false,
+        }
+    }
+
+    fn read_keys(&mut self) -> u64 {
+        let keys = read_keyboard();
+        let now = DWT::cycle_count();
+        self.cycles += u64::from(now.wrapping_sub(self.last));
+        self.last = now;
+        if keys != 0 {
+            self.cycles = 0;
+            if self.dim {
+                self.backlight.set_level(Backlight::MAX_LEVEL);
+                self.dim = false;
+                while read_keyboard() != 0 {}
+                self.last = DWT::cycle_count();
+                return 0;
+            }
+        } else if self.cycles >= OFF_AFTER {
+            power_off();
+        } else if self.cycles >= DIM_AFTER && !self.dim {
+            self.backlight.set_level(DIM_LEVEL);
+            self.dim = true;
+        }
+        keys
+    }
+}
 
 // DO NOT REMOVE!!!!!!!! it WILL brick your calculator (from experience)
 #[unsafe(no_mangle)]
@@ -71,7 +122,6 @@ fn main() -> ! {
 
     initialize_keyboard();
     if Key::Six.is_pressed(read_keyboard()) {
-        Led::new().set_color(Rgb565::BLUE);
         const ROM: u32 = 0x1FF0_9800;
         let stack = unsafe { read_volatile(ROM as *const u32) };
         let reset = unsafe { read_volatile((ROM + 4) as *const u32) };
@@ -96,6 +146,7 @@ fn main() -> ! {
     let slots = [boot::get_slot(0), boot::get_slot(1)];
     let items = ["Boot slot A", "Boot slot B", "DFU", "Power off", "Info"];
     let mut selected = 0usize;
+    let mut idle = Idle::new(backlight);
     let mut previous_keys = read_keyboard();
     loop {
         display.clear(Rgb565::BLACK).unwrap();
@@ -139,7 +190,7 @@ fn main() -> ! {
             .unwrap();
 
         loop {
-            let keys = read_keyboard();
+            let keys = idle.read_keys();
             let old_selected = selected;
             if Key::Up.is_pressed(keys) && !Key::Up.is_pressed(previous_keys) {
                 selected = selected.saturating_sub(1);
@@ -160,7 +211,7 @@ fn main() -> ! {
                 dfu::run(&mut display);
             }
             if confirmed && selected == old_selected && selected == 3 {
-                n0120_hardware::power_off();
+                power_off();
             }
             // Boot slot A, boot slot B or info: DFU and power off never return.
             if confirmed && selected == old_selected {
@@ -179,7 +230,7 @@ fn main() -> ! {
                     let flash_kb = unsafe { read_volatile(0x1FF1_E880 as *const u16) };
                     let external_mb = (EXTERNAL_FLASH_END - EXTERNAL_FLASH_START) >> 20;
                     let version = env!("CARGO_PKG_VERSION");
-                    writeln!(log, "LibreCalc bootloader {version}\n").unwrap();
+                    writeln!(log, "LibreCalc bootloader {version}").unwrap();
                     writeln!(log, "Chip       STM32 {dev:#05x} rev {rev:#06x}").unwrap();
                     writeln!(log, "CPU        {STOCK_CPU_MHZ} MHz").unwrap();
                     writeln!(log, "Flash      {flash_kb} KB + {external_mb} MB external").unwrap();
@@ -189,6 +240,7 @@ fn main() -> ! {
                     }
                     .unwrap();
                     writeln!(log, "Unique ID  {a:08X}{b:08X}{c:08X}").unwrap();
+                    restart_battery(false);
                     let battery = initialize_battery()
                         .and_then(|()| Ok((battery_voltage()?, battery_percentage()?)));
                     match battery {
@@ -210,14 +262,17 @@ fn main() -> ! {
                         _ => 1,
                     };
                     let locked = !flash.wpsn_cur().read().wrpsn().bits();
-                    let boot = u32::from(flash.boot_cur().read().boot_cm_add0().bits()) << 16;
+                    let boot = flash.boot_cur().read();
+                    let boot = [boot.boot_cm_add0().bits(), boot.boot_cm_add1().bits()]
+                        .map(|address| u32::from(address) << 16);
                     let bor = options.bor_lev().bits();
                     let watchdog = ["hardware", "software"][options.iwdg1_sw().bit() as usize];
-                    let itcm = [64, 128, 192, 64][options2.tcm_axi_shared().bits() as usize];
+                    let itcm = [64, 128, 192, 256][options2.tcm_axi_shared().bits() as usize];
                     let boost = ["off", "on"][options2.cpufreq_boost().bit() as usize];
                     writeln!(log, "\nRead protection  level {rdp}").unwrap();
                     writeln!(log, "Locked sectors   {locked:08b}").unwrap();
-                    writeln!(log, "Boot address     {boot:#010x}").unwrap();
+                    writeln!(log, "Boot address     {:#010x}", boot[0]).unwrap();
+                    writeln!(log, "With BOOT0       {:#010x}", boot[1]).unwrap();
                     writeln!(log, "Brown-out level  {bor}").unwrap();
                     writeln!(log, "Watchdog         {watchdog}").unwrap();
                     writeln!(log, "ITCM             {itcm} KB").unwrap();
@@ -236,7 +291,7 @@ fn main() -> ! {
                 writeln!(log, "Press BACK to go back").unwrap();
                 let mut back_was_pressed = Key::Back.is_pressed(keys);
                 loop {
-                    let current = read_keyboard();
+                    let current = idle.read_keys();
                     let back_pressed = Key::Back.is_pressed(current);
                     if back_pressed && !back_was_pressed {
                         previous_keys = current;

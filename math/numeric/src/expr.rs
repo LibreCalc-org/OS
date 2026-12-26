@@ -222,18 +222,36 @@ impl Expr {
             .any(|op| matches!(op, Op::Call(called, _) if usize::from(*called) == index))
     }
 
+    fn sin_cos(&self, x: f64) -> (f64, f64) {
+        if self.radians == 1.0 {
+            return (libm::sin(x), libm::cos(x));
+        }
+        let right = libm::round(core::f64::consts::FRAC_PI_2 / self.radians);
+        let x = x % (4.0 * right);
+        let turns = x / right;
+        if turns == libm::trunc(turns) {
+            return match (turns as i32).rem_euclid(4) {
+                0 => (0.0, 1.0),
+                1 => (1.0, 0.0),
+                2 => (0.0, -1.0),
+                _ => (-1.0, 0.0),
+            };
+        }
+        (libm::sin(x * self.radians), libm::cos(x * self.radians))
+    }
+
     fn apply1(&self, func: Func1, x: f64) -> f64 {
         let r = self.radians;
         match func {
-            Func1::Sin => libm::sin(x * r),
-            Func1::Cos => libm::cos(x * r),
+            Func1::Sin => self.sin_cos(x).0,
+            Func1::Cos => self.sin_cos(x).1,
             Func1::Tan => {
                 // tan(90°) is undefined, not 1.6E16.
-                let c = libm::cos(x * r);
-                if libm::fabs(c) < 1e-15 {
+                let (sin, cos) = self.sin_cos(x);
+                if libm::fabs(cos) < 1e-15 {
                     f64::NAN
                 } else {
-                    libm::sin(x * r) / c
+                    sin / cos
                 }
             }
             Func1::Asin => libm::asin(x) / r,
@@ -243,6 +261,7 @@ impl Expr {
             Func1::Cosh => libm::cosh(x),
             Func1::Tanh => libm::tanh(x),
             Func1::Asinh => libm::asinh(x),
+            Func1::Acosh if x < 1.0 => f64::NAN,
             Func1::Acosh => libm::acosh(x),
             Func1::Atanh => libm::atanh(x),
             Func1::Ln => libm::log(x),
@@ -267,14 +286,21 @@ impl Expr {
     }
 }
 
-/// a^b, with odd roots of negative numbers: (-8)^(1/3) = -2.
+/// a^b, with odd roots of negative numbers: (-8)^(1/3) = -2 and (-8)^(2/3) = 4.
 fn power(a: f64, b: f64) -> f64 {
     let value = libm::pow(a, b);
     if value.is_nan() && a < 0.0 && b.is_finite() {
         // b close to 1/q for an odd q.
         let q = libm::round(1.0 / b);
-        if q != 0.0 && libm::fabs(1.0 / b - q) < 1e-9 && libm::fmod(q, 2.0) != 0.0 {
+        if q != 0.0 && libm::fabs(1.0 / b - q) < 1e-9 && q % 2.0 != 0.0 {
             return -libm::pow(-a, b);
+        }
+        for q in (3..100).step_by(2) {
+            let p = libm::round(b * f64::from(q));
+            if libm::fabs(b - p / f64::from(q)) <= f64::EPSILON * libm::fabs(b) {
+                let size = libm::pow(-a, b);
+                return if p % 2.0 == 0.0 { size } else { -size };
+            }
         }
     }
     value
@@ -302,20 +328,31 @@ fn apply2(func: Func2, a: f64, b: f64) -> f64 {
                 power(b, 1.0 / a)
             }
         }
+        Func2::LogB if a <= 0.0 || a == 1.0 => f64::NAN,
         Func2::LogB => libm::log(b) / libm::log(a),
+        Func2::Min | Func2::Max if a.is_nan() || b.is_nan() => f64::NAN,
         Func2::Min => a.min(b),
         Func2::Max => a.max(b),
-        Func2::Mod => a - b * libm::floor(a / b),
+        Func2::Mod => {
+            let rest = a % b;
+            if rest != 0.0 && (rest < 0.0) != (b < 0.0) {
+                rest + b
+            } else {
+                rest
+            }
+        }
         Func2::Comb | Func2::Perm => match (integer(a), integer(b)) {
             (Some(n), Some(k)) if k <= n => {
                 let k = if func == Func2::Comb { k.min(n - k) } else { k };
                 // The product grows, so it overflows within about 1000 steps however big k is.
                 let mut product = 1.0;
                 for i in 0..k {
-                    product *= (n - i) as f64;
-                    if func == Func2::Comb {
-                        product /= (i + 1) as f64;
-                    }
+                    let (times, by) = ((n - i) as f64, (i + 1) as f64);
+                    product = match func {
+                        Func2::Perm => product * times,
+                        _ if product > 1e290 => product * (times / by),
+                        _ => product * times / by,
+                    };
                     if product.is_infinite() {
                         break;
                     }
@@ -334,7 +371,7 @@ fn apply2(func: Func2, a: f64, b: f64) -> f64 {
                 match func {
                     Func2::Gcd => p as f64,
                     _ if p == 0 => 0.0,
-                    _ => (x / p * y) as f64,
+                    _ => (x / p) as f64 * y as f64,
                 }
             }
             _ => f64::NAN,
@@ -342,8 +379,8 @@ fn apply2(func: Func2, a: f64, b: f64) -> f64 {
     }
 }
 
-pub fn value_of(text: &str) -> Option<f64> {
-    let value = parse(text, &Names::default(), Angle::Rad).ok()?.eval(&[]);
+pub fn value_of(text: &str, angle: Angle) -> Option<f64> {
+    let value = parse(text, &Names::default(), angle).ok()?.eval(&[]);
     value.is_finite().then_some(value)
 }
 
@@ -530,7 +567,7 @@ impl Parser<'_> {
             }
             '√' => {
                 self.at += 1;
-                self.postfix()?;
+                self.primary()?;
                 self.ops.push(Op::F1(Func1::Sqrt));
                 Ok(())
             }
@@ -756,8 +793,38 @@ mod tests {
         );
         assert_eq!(parse("2+", &names, Angle::Rad), Err(Error::Syntax));
         assert_eq!(parse("", &names, Angle::Rad), Err(Error::Empty));
-        assert_eq!(value_of("3/4"), Some(0.75));
-        assert_eq!(value_of("2√9"), Some(6.0));
-        assert_eq!(value_of("x"), None);
+        assert_eq!(value_of("3/4", Angle::Rad), Some(0.75));
+        assert_eq!(value_of("2√9", Angle::Rad), Some(6.0));
+        assert_eq!(value_of("x", Angle::Rad), None);
+        assert_eq!(value_of("sin(90)", Angle::Deg), Some(1.0));
+    }
+
+    #[test]
+    fn domains_and_exact_values() {
+        for (text, unit) in [
+            ("tan(990)", Angle::Deg),
+            ("tan(-10710)", Angle::Deg),
+            ("tan(100)", Angle::Grad),
+        ] {
+            assert_eq!(value_of(text, unit), None, "{text}");
+        }
+        for text in ["sin(180)", "cos(90)", "tan(180)", "cos(-270)", "sin(720)"] {
+            assert_eq!(value_of(text, Angle::Deg), Some(0.0), "{text}");
+        }
+        assert!(eval("min(√x,2)", -1.0).is_nan() && eval("max(ln(x),0)", -1.0).is_nan());
+        assert!(eval("logb(1,5)", 0.0).is_nan() && eval("logb(0,5)", 0.0).is_nan());
+        assert!(eval("acosh(-7453687.3)", 0.0).is_nan());
+        assert_eq!(
+            eval("lcm(10000000019,10000000033)", 0.0),
+            10000000019.0 * 10000000033.0
+        );
+        assert_eq!(eval("mod(2^54,7)", 0.0), 1.0);
+        assert_eq!(eval("mod(-7,3)", 0.0), 2.0);
+        assert_eq!(eval("mod(7,-3)", 0.0), -2.0);
+        assert!(eval("comb(1022,511)", 0.0).is_finite());
+        assert_eq!(eval("√(4)!", 0.0), 2.0);
+        assert_eq!(eval("√(x)^2", 5.0).round(), 5.0);
+        assert!(close(eval("x^(2/3)", -8.0), 4.0) && close(eval("x^(3/5)", -32.0), -8.0));
+        assert!(eval("x^0.6667", -8.0).is_nan() && eval("x^0.5", -8.0).is_nan());
     }
 }

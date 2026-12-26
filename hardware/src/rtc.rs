@@ -12,6 +12,11 @@ const RTC_CR: *mut u32 = 0x5800_4008 as *mut u32;
 const RTC_ISR: *mut u32 = 0x5800_400C as *mut u32;
 const RTC_PRER: *mut u32 = 0x5800_4010 as *mut u32;
 const RTC_WPR: *mut u32 = 0x5800_4024 as *mut u32;
+const RTC_SSR: *mut u32 = 0x5800_4028 as *mut u32;
+
+// 32 kHz -> 1 Hz
+const PREDIV_A: u32 = 127;
+const PREDIV_S: u32 = 249;
 
 fn to_bcd(val: u32) -> u32 {
     ((val / 10) << 4) | (val % 10)
@@ -48,7 +53,8 @@ pub fn initialize_rtc(initial_time: u32) {
         RTC_WPR.write_volatile(0x53);
 
         // INITS reste actif après un redémarrage : préserver l'horloge en cours.
-        if (RTC_ISR.read_volatile() & (1 << 4)) == 0 {
+        let lost = (RTC_ISR.read_volatile() & (1 << 4)) == 0;
+        if lost || RTC_PRER.read_volatile() != PREDIV_A << 16 | PREDIV_S {
             let h = to_bcd(((initial_time >> 16) & 0xFF).min(23));
             let m = to_bcd(((initial_time >> 8) & 0xFF).min(59));
             let s = to_bcd((initial_time & 0xFF).min(59));
@@ -56,10 +62,13 @@ pub fn initialize_rtc(initial_time: u32) {
             RTC_ISR.write_volatile(RTC_ISR.read_volatile() | (1 << 7)); // INIT = 1
             while (RTC_ISR.read_volatile() & (1 << 6)) == 0 {} // Attendre INITF
 
-            // Prédiviseurs pour 32 kHz -> 1 Hz (PREDIV_A = 127, PREDIV_S = 249)
-            RTC_PRER.write_volatile((127 << 16) | 249);
-            RTC_TR.write_volatile((h << 16) | (m << 8) | s);
-            RTC_DR.write_volatile(0x0026_2101);
+            // The manual asks for two separate writes, the synchronous prescaler first.
+            RTC_PRER.write_volatile(PREDIV_S);
+            RTC_PRER.write_volatile(PREDIV_A << 16 | PREDIV_S);
+            if lost {
+                RTC_TR.write_volatile((h << 16) | (m << 8) | s);
+                RTC_DR.write_volatile(0x0026_2101);
+            }
 
             RTC_ISR.write_volatile(RTC_ISR.read_volatile() & !(1 << 7)); // INIT = 0
         }
@@ -83,6 +92,44 @@ pub fn get_time() -> u32 {
         let seconds = from_bcd(tr & 0x7F);
         (hours << 16) | (minutes << 8) | seconds
     }
+}
+
+/// Microseconds on the calendar, which goes on in standby.
+pub fn calendar_us() -> u64 {
+    let (fraction, time, date) = unsafe {
+        // What was read before standby is still in the shadow registers.
+        RTC_WPR.write_volatile(0xCA);
+        RTC_WPR.write_volatile(0x53);
+        RTC_ISR.write_volatile(RTC_ISR.read_volatile() & !((1 << 7) | (1 << 5)));
+        RTC_WPR.write_volatile(0xFF);
+        for _ in 0..1_000_000 {
+            if RTC_ISR.read_volatile() & (1 << 5) != 0 {
+                break;
+            }
+        }
+        // In this order: SSR holds TR and DR until DR is read.
+        let left = RTC_SSR.read_volatile() & 0xFFFF;
+        let time = RTC_TR.read_volatile();
+        (PREDIV_S.saturating_sub(left), time, RTC_DR.read_volatile())
+    };
+    let seconds = from_bcd(time >> 16 & 0x3F) * 3600
+        + from_bcd(time >> 8 & 0x7F) * 60
+        + from_bcd(time & 0x7F);
+    let (year, month, day) = (
+        from_bcd(date >> 16 & 0xFF),
+        from_bcd(date >> 8 & 0x1F),
+        from_bcd(date & 0x3F),
+    );
+    let days = days(year, month, day);
+    (u64::from(days) * 86_400 + u64::from(seconds)) * 1_000_000
+        + u64::from(fraction) * 1_000_000 / u64::from(PREDIV_S + 1)
+}
+
+fn days(year: u32, month: u32, day: u32) -> u32 {
+    const BEFORE: [u32; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    let month = month.clamp(1, 12);
+    let leap = u32::from(month > 2 && year.is_multiple_of(4));
+    year * 365 + year.div_ceil(4) + BEFORE[month as usize - 1] + leap + day.max(1) - 1
 }
 
 pub fn set_time(hours: u32, minutes: u32, seconds: u32) {

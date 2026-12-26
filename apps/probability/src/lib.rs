@@ -36,16 +36,18 @@ enum Screen {
 type Outcome = Result<(f64, (f64, f64)), String>;
 
 fn evaluate(text: &str) -> Option<f64> {
+    let setting = librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0);
+    let angle = Angle::from_setting(setting);
     let constant = |name: &str| {
-        graphite_ui::shared::variable(name).and_then(|text| librecalc_numeric::value_of(&text))
+        graphite_ui::shared::variable(name)
+            .and_then(|text| librecalc_numeric::value_of(&text, angle))
     };
     let names = Names {
         variables: &[],
         functions: &[],
         constant: Some(&constant),
     };
-    let setting = librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0);
-    let expr = librecalc_numeric::parse(text, &names, Angle::from_setting(setting)).ok()?;
+    let expr = librecalc_numeric::parse(text, &names, angle).ok()?;
     Some(expr.eval(&[])).filter(|value| value.is_finite())
 }
 
@@ -190,14 +192,26 @@ fn default_bounds(d: &Distribution, window: &Window, inputs: &mut Inputs) {
     } else {
         step
     };
-    let round = |x: f64| librecalc_numeric::format(libm::round(x / step) * step, 6);
-    inputs.a = round(d.quantile(0.5));
-    inputs.b = round(d.quantile(0.8413));
+    let (low, high) = d.support();
+    let quantiles = (d.quantile(0.5), d.quantile(0.8413));
+    let (mut a, mut b) = quantiles;
+    for digit in 0..if d.law.discrete() { 1 } else { 4 } {
+        let step = step / libm::pow(10.0, f64::from(digit));
+        a = libm::round(quantiles.0 / step) * step;
+        b = libm::round(quantiles.1 / step) * step;
+        if a > low && b < high && a < b {
+            break;
+        }
+    }
+    inputs.a = librecalc_numeric::format(a, 14);
+    inputs.b = librecalc_numeric::format(b, 14);
 }
 
 fn calculate(s: Lang, d: &Distribution, inputs: &Inputs) -> Outcome {
-    let bound = |text: &str, name: &str| {
-        evaluate(text).ok_or_else(|| s.t("probability.number").replace("{}", name))
+    let bound = |text: &str, name: &str| match evaluate(text) {
+        Some(value) if d.law.discrete() && name != "p" => Ok(law::whole(value)),
+        Some(value) => Ok(value),
+        None => Err(s.t("probability.number").replace("{}", name)),
     };
     let kind = Kind::ALL[inputs.kind];
     let (low, high) = (f64::NEG_INFINITY, f64::INFINITY);
@@ -235,6 +249,14 @@ fn field(ui: &mut Ui, label: &str, placeholder: &str, text: &mut String) -> bool
     changed
 }
 
+fn bound(ui: &mut Ui, name: &str, text: &mut String) -> bool {
+    let mut changed = false;
+    ui.column()
+        .grow(1)
+        .show(|ui| changed = field(ui, "", name, text));
+    changed
+}
+
 fn main() -> u32 {
     let mut inputs = Inputs::load();
     let mut screen = Screen::Laws;
@@ -252,6 +274,9 @@ fn main() -> u32 {
         if start {
             start = false;
             ui.set_focus(inputs.law);
+        }
+        if ui.leaving() {
+            inputs.save();
         }
         if ui.take(Key::Back) {
             inputs.save();
@@ -336,7 +361,7 @@ fn main() -> u32 {
                                 .gap(8)
                                 .align(Align::Center)
                                 .show(|ui| {
-                                    ui.icon(Icon::CircleDashed).size(16).color(COLOR);
+                                    ui.icon(Icon::TriangleAlert).size(16).color(COLOR);
                                     ui.text(&message(s, law, invalid))
                                         .font(Font::Small)
                                         .color(theme.secondary);
@@ -384,6 +409,9 @@ fn main() -> u32 {
                                 .font(Font::SmallStrong);
                         });
                     on_type = row.focused;
+                    if row.focused && ui.take(Key::Down) {
+                        ui.set_focus(1);
+                    }
                     if row.clicked {
                         menu = true;
                     } else if row.focused {
@@ -416,17 +444,17 @@ fn main() -> u32 {
                                 } else {
                                     "P(X ≥"
                                 });
-                                changed |= field(ui, "", "a", &mut inputs.a);
+                                changed |= bound(ui, "a", &mut inputs.a);
                             }
                             Kind::Between => {
                                 ui.text("P(");
-                                changed |= field(ui, "", "a", &mut inputs.a);
+                                changed |= bound(ui, "a", &mut inputs.a);
                                 ui.text("≤ X ≤");
-                                changed |= field(ui, "", "b", &mut inputs.b);
+                                changed |= bound(ui, "b", &mut inputs.b);
                             }
                             Kind::Inverse => {
                                 ui.text("P(X ≤ a) =");
-                                changed |= field(ui, "", "p", &mut inputs.p);
+                                changed |= bound(ui, "p", &mut inputs.p);
                             }
                         }
                         if kind != Kind::Inverse {
@@ -452,7 +480,10 @@ fn main() -> u32 {
                                 ui.text(name).color(theme.secondary);
                                 ui.text(result).font(Font::BodyStrong);
                                 ui.spacer();
-                                let hint = if stored {
+                                let finite = matches!(outcome, Ok((value, _)) if value.is_finite());
+                                let hint = if !finite {
+                                    return;
+                                } else if stored {
                                     "probability.stored"
                                 } else {
                                     "probability.to_ans"
@@ -468,7 +499,7 @@ fn main() -> u32 {
                         if ui.take_copy() {
                             graphite_ui::shared::copy(result);
                         }
-                        if response.clicked {
+                        if response.clicked && matches!(outcome, Ok((v, _)) if v.is_finite()) {
                             graphite_ui::shared::set_variable("Ans", result);
                             stored = true;
                         }

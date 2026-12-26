@@ -15,6 +15,7 @@ libm = "0.2"
 
 [target.'cfg(target_os = "none")'.dependencies]
 librecalc-abi = { workspace = true }
+n0120-hardware.workspace = true
 
 [build-dependencies]
 cc = "1.11"

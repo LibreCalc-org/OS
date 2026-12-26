@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Same names and arguments as Epsilon's modules.
+#include <math.h>
 #include <string.h>
 #include "py/obj.h"
 #include "py/parsenum.h"
@@ -8,9 +9,10 @@
 
 static mp_obj_t time_sleep(mp_obj_t seconds_in) {
     mp_float_t seconds = mp_obj_get_float(seconds_in);
-    if (seconds < 0) {
-        mp_raise_ValueError(MP_ERROR_TEXT("negative sleep length"));
+    if (isnan(seconds) || seconds < 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("sleep length must be positive"));
     }
+    seconds = seconds > 1e9 ? 1e9 : seconds; // 30 years, which fit in the microseconds
     uint64_t end = lc_python_uptime_us() + (uint64_t)(seconds * 1000000);
     for (uint64_t now; (now = lc_python_uptime_us()) < end;) {
         uint64_t left = end - now;
@@ -40,9 +42,23 @@ const mp_obj_module_t lc_module_time = {
 };
 MP_REGISTER_MODULE(MP_QSTR_time, lc_module_time);
 
+#define KEY_BACK 5
+static bool script_uses_back;
+
+void lc_ion_reset_state(void) {
+    script_uses_back = false;
+}
+
+// Reading the keys is slow: a loop that waits for one would take seconds to get to the VM's poll.
 static mp_obj_t ion_keydown(mp_obj_t key_in) {
     mp_int_t key = mp_obj_get_int(key_in);
-    return mp_obj_new_bool(key >= 0 && key < 64 && lc_ion_keydown((int)key));
+    script_uses_back |= key == KEY_BACK;
+    uint64_t keys = lc_python_keys();
+    if ((keys >> KEY_BACK & 1) && !script_uses_back) {
+        lc_python_poll();
+        mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+    }
+    return mp_obj_new_bool(key >= 0 && key < 64 && (keys >> key & 1));
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(ion_keydown_obj, ion_keydown);
 

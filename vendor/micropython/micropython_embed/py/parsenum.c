@@ -375,7 +375,7 @@ const char *mp_parse_float_internal(const char *str, size_t len, mp_float_t *res
     exp_val += exp_extra + trailing_zeros_intg;
 
     // At this point, we just need to multiply the mantissa by its base 10 exponent.
-    *res = (mp_float_t)mp_decimal_exp(mantissa, exp_val);
+    *res = lc_python_decimal(mantissa, exp_val); // LibreCalc: rounded correctly
 
     return str;
 }

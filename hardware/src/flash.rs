@@ -76,9 +76,46 @@ pub fn program_internal_flash(address: u32, data: &[u8]) -> Result<(), ()> {
     program_words(address, data)
 }
 
+/// `None` when an interrupted erase or write left data behind that the flash can't correct, which
+/// otherwise stops the core with a bus fault.
+fn read_metadata() -> Option<[u32; 8]> {
+    const BUS_FAULTS: u32 = 0xFF00;
+    const DOUBLE_ERROR: u32 = 1 << 26;
+    let scb = unsafe { &*cortex_m::peripheral::SCB::PTR };
+    let flash = unsafe { &*FLASH::ptr() };
+    // With FAULTMASK set, BFHFNMIGN makes loads ignore bus faults.
+    #[cfg(target_arch = "arm")]
+    let (control, faultmask) = unsafe {
+        const BFHFNMIGN: u32 = 1 << 8;
+        let faultmask: u32;
+        core::arch::asm!("mrs {}, FAULTMASK", "cpsid f", out(reg) faultmask);
+        let control = scb.ccr.read();
+        scb.ccr.write(control | BFHFNMIGN);
+        cortex_m::asm::dsb();
+        cortex_m::asm::isb();
+        (control, faultmask)
+    };
+    let words = unsafe { read_volatile(METADATA_START as *const [u32; 8]) };
+    cortex_m::asm::dsb();
+    let failed = scb.cfsr.read() & BUS_FAULTS != 0 || flash.sr().read().bits() & DOUBLE_ERROR != 0;
+    unsafe {
+        if failed {
+            scb.cfsr.write(BUS_FAULTS);
+            flash.ccr().write(|w| w.bits(DOUBLE_ERROR));
+        }
+        #[cfg(target_arch = "arm")]
+        {
+            scb.ccr.write(control);
+            cortex_m::asm::dsb();
+            core::arch::asm!("msr FAULTMASK, {}", "isb", in(reg) faultmask);
+        }
+    }
+    (!failed).then_some(words)
+}
+
 /// Stored inverted, so a blank page reads as `None`.
 pub fn pcb_revision() -> Option<u32> {
-    let word = unsafe { read_volatile(METADATA_START as *const u32) };
+    let [word, ..] = read_metadata()?;
     (word != 0 && word != u32::MAX).then_some(!word)
 }
 
@@ -106,9 +143,10 @@ pub fn restore_pcb_revision(scratch: &mut [u8]) -> Result<(), &'static str> {
     if pcb_revision().is_some() {
         return Ok(());
     }
+    let metadata = read_metadata().ok_or("damaged PCB revision, flash the bootloader again")?;
     let revision = detect_pcb_revision().ok_or("blank PCB revision, unrecognized straps")?;
     let word = (!revision).to_le_bytes();
-    if unsafe { read_volatile(METADATA_START as *const [u8; 32]) } == [0xFF; 32] {
+    if metadata == [u32::MAX; 8] {
         return program_words(METADATA_START, &word).map_err(|_| "could not write PCB revision");
     }
 
@@ -240,7 +278,7 @@ pub fn firmware_at(base: u32) -> Option<(&'static str, [u8; 8])> {
     }
     let name = match (schema, magic) {
         (1, LIBRECALC_MAGIC) => "LibreCalc",
-        (2, EPSILON_MAGIC) => "Epsilon",
+        (0 | 2, EPSILON_MAGIC) => "Epsilon", // 0 up to 24.3.0
         _ => return None,
     };
     let mut version: [u8; 8] = header[12..20].try_into().unwrap();

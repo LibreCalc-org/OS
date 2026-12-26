@@ -24,3 +24,4 @@ vpath mpconfigport.h $(LIBRECALC_PORT)
 .PHONY: librecalc-package
 librecalc-package: micropython-embed-package
 	$(Q)$(CP) $(addprefix $(TOP)/,$(EXTMOD_SRC)) $(PACKAGE_DIR)/extmod
+	$(Q)patch -s -p1 -d $(PACKAGE_DIR) < $(LIBRECALC_PORT)/../librecalc.patch

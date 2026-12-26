@@ -327,6 +327,11 @@ int mp_format_float(mp_float_t f_entry, char *buf_entry, size_t buf_size, char f
     if (prec == MP_FLOAT_REPR_PREC) {
         prec = MAX_MANTISSA_DIGITS;
         max_exp_zeros = 16;
+        if (!fp_iszero(f)) { // LibreCalc: the shortest digits that give f back
+            int num_digits, exponent;
+            mp_large_float_uint_t shortest = lc_python_shortest(f, &num_digits, &exponent);
+            return buf - buf_entry + mp_format_mantissa(shortest, UINT64_MAX, buf, buf, num_digits, max_exp_zeros, 0, 0, exponent, fmt_flags);
+        }
     }
 
     // Precompute the exact decimal exponent of f, such that

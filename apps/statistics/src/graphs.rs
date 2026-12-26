@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{App, Graph, message};
+use crate::{App, Graph, analysis::bin, message};
 use alloc::{format, string::String, vec, vec::Vec};
 use graphite_plot::{CURVES, Plot, Window, tick_label, tick_step, ticks};
 use graphite_ui::{Align, Font, Ui, text_size};
@@ -11,6 +11,13 @@ const WIDTH: i16 = 320;
 const HEIGHT: i16 = 136;
 const BINS: usize = 100;
 
+pub fn fits(min: f64, max: f64, width: f64) -> bool {
+    let first = bin(min, 0.0, width) * width;
+    bin(max, first, width) < BINS as f64
+}
+
+/// The left edge of the first bin and the width of all: the chosen start only places the edges, so
+/// that no value falls outside.
 pub fn bins(app: &App) -> [f64; 2] {
     let one = app.analysis[app.selected].one.as_ref().ok();
     let (min, max) = one.map_or((0.0, 1.0), |one| (one.min, one.max));
@@ -19,8 +26,8 @@ pub fn bins(app: &App) -> [f64; 2] {
     } else {
         1.0
     });
-    let start = app.bins[0].unwrap_or(libm::floor(min / width) * width);
-    [start, width]
+    let start = app.bins[0].unwrap_or(0.0);
+    [start + bin(min, start, width) * width, width]
 }
 
 pub fn screen(app: &mut App, ui: &mut Ui, s: Lang) {
@@ -58,14 +65,14 @@ fn histogram(app: &mut App, ui: &mut Ui, s: Lang) -> Result<String, crate::Error
         return Err(analysis.one.err().unwrap_or(crate::Error::Empty));
     };
     let [start, width] = bins(app);
-    let last = libm::floor((max - start) / width).clamp(0.0, (BINS - 1) as f64);
+    let last = bin(max, start, width);
+    if !(0.0..BINS as f64).contains(&last) {
+        return Err(crate::Error::Bins);
+    }
     let count = last as usize + 1;
     let mut counts = vec![0.0; count];
     for &(x, n) in &analysis.weighted {
-        let bin = libm::floor((x - start) / width);
-        if bin >= 0.0 && (bin as usize) < count {
-            counts[bin as usize] += n;
-        }
+        counts[(bin(x, start, width).max(0.0) as usize).min(count - 1)] += n;
     }
     let top = counts.iter().fold(1e-9f64, |m, &c| m.max(c));
     app.trace = app.trace.min(count - 1);
@@ -74,9 +81,9 @@ fn histogram(app: &mut App, ui: &mut Ui, s: Lang) -> Result<String, crate::Error
     let window = Window::new(start - margin, end + margin, -0.2 * top, 1.15 * top);
     let mut plot = Plot::new(WIDTH, HEIGHT, window, &ui.theme);
     let color = CURVES[app.selected];
-    for (bin, &n) in counts.iter().enumerate() {
-        let left = start + bin as f64 * width;
-        let alpha = if bin == app.trace { 255 } else { 140 };
+    for (index, &n) in counts.iter().enumerate() {
+        let left = start + index as f64 * width;
+        let alpha = if index == app.trace { 255 } else { 140 };
         plot.bar(color, alpha, (left, 0.0), (left + width, n));
     }
     ui.shapes(WIDTH, HEIGHT, plot.finish());
@@ -84,8 +91,8 @@ fn histogram(app: &mut App, ui: &mut Ui, s: Lang) -> Result<String, crate::Error
     let n = counts[app.trace];
     Ok(format!(
         "[{}; {}[   {}: {}",
-        show(left, 6),
-        show(left + width, 6),
+        show(left, 10),
+        show(left + width, 10),
         s.t("statistics.count"),
         show(n, 6)
     ))
@@ -134,15 +141,12 @@ fn box_plots(app: &mut App, ui: &mut Ui, s: Lang) -> Result<String, crate::Error
     for (lane, &(series, one)) in lanes.iter().enumerate() {
         let (color, y) = (CURVES[series], lanes.len() as f64 - lane as f64 - 0.5);
         plot.bar(color, 60, (one.q1, y - half), (one.q3, y + half));
-        let outline = [
-            (one.q1, y - half),
-            (one.q3, y - half),
-            (one.q3, y + half),
-            (one.q1, y + half),
-            (one.q1, y - half),
-        ];
-        plot.polyline(color, &outline);
-        plot.segment(color, (one.median, y - half), (one.median, y + half));
+        for edge in [y - half, y + half] {
+            plot.segment(color, (one.q1, edge), (one.q3, edge));
+        }
+        for side in [one.q1, one.median, one.q3] {
+            plot.segment(color, (side, y - half), (side, y + half));
+        }
         plot.segment(color, (one.min, y), (one.q1, y));
         plot.segment(color, (one.q3, y), (one.max, y));
         for end in [one.min, one.max] {

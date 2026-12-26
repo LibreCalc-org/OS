@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 
 use librecalc_i18n::Lang;
 
@@ -32,6 +32,19 @@ const QUICK_UNITS: [&str; 22] = [
     "mmol.L-1", "km/h", "m/s", "Pa", "bar", "J", "degC",
 ];
 
+fn ends_in_unit(expr: &str) -> bool {
+    let last = expr.rsplit([' ', '+', '*', '/', '(', ')', '>']).next();
+    let unit = last
+        .unwrap_or("")
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let power_of_ten = unit
+        .strip_prefix(['e', 'ᴇ'])
+        .is_some_and(|rest| rest.bytes().all(|byte| byte.is_ascii_digit()));
+    !power_of_ten
+        && unit.contains(|c: char| c.is_ascii_alphabetic())
+        && unit.ends_with(|c: char| c.is_ascii_alphanumeric())
+}
+
 fn main() -> u32 {
     let mut expr = String::from("1m + 1km");
     let mut result = evaluate(&expr);
@@ -41,7 +54,7 @@ fn main() -> u32 {
             ui.exit(0);
         }
 
-        if !toolbox_open && ui.take(Key::Toolbox) {
+        if !toolbox_open && !ui.held(Key::ShiftOn) && ui.take(Key::Toolbox) {
             toolbox_open = true;
             ui.set_focus(0);
         }
@@ -116,7 +129,7 @@ fn main() -> u32 {
                             .gap(8)
                             .align(Align::Center)
                             .show(|ui| {
-                                ui.icon(Icon::CircleDashed).size(16).color(AMBER_600);
+                                ui.icon(Icon::TriangleAlert).size(16).color(AMBER_600);
                                 ui.text(err).font(Font::Small).color(secondary);
                             });
                     }
@@ -147,7 +160,7 @@ fn main() -> u32 {
                 ui.text(s.t("units.toolbox_title")).font(Font::TitleStrong);
 
                 ui.column().height(155).scroll().gap(4).show(|ui| {
-                    ui.list_row(Icon::CircleDashed, s.t("units.clear"), "")
+                    ui.list_row(Icon::Eraser, s.t("units.clear"), "")
                         .on_click(|| {
                             expr.clear();
                             changed = true;
@@ -162,6 +175,9 @@ fn main() -> u32 {
 
                     for &u in &QUICK_UNITS {
                         ui.button(u).on_click(|| {
+                            if u != QUICK_UNITS[0] && ends_in_unit(&expr) {
+                                expr.push('.');
+                            }
                             expr.push_str(u);
                             changed = true;
                         });

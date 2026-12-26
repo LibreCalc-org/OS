@@ -44,7 +44,8 @@ extern "C" fn eadk_keyboard_scan() -> u64 {
 
 #[unsafe(no_mangle)]
 extern "C" fn eadk_usb_is_plugged() -> bool {
-    Key::Computer.is_pressed(scan())
+    let computer = Key::Computer.is_pressed(scan());
+    computer || librecalc_abi::battery().is_ok_and(|status| status >> 9 & 1 != 0)
 }
 
 #[unsafe(no_mangle)]
@@ -56,12 +57,6 @@ extern "C" fn eadk_event_get(timeout: *mut i32) -> u16 {
     let event = loop {
         let (now, held) = (millis(), SEEN.get());
         let repeat = REPEAT.get().filter(|&(key, _, _)| held >> key & 1 != 0);
-        if let Some((key, event, due)) = repeat
-            && now >= due
-        {
-            REPEAT.set(Some((key, event, now + DELAY_BETWEEN_REPEATS)));
-            break event;
-        }
         let until = deadline.min(repeat.map_or(u64::MAX, |(_, _, due)| due));
         // Scans even when the time is up: polling with no timeout must still see keys, and
         // HOME, force-close and OnOff only work while the kernel waits for keys.
@@ -78,6 +73,14 @@ extern "C" fn eadk_event_get(timeout: *mut i32) -> u16 {
             let key = pressed.trailing_zeros() as u16;
             let event = event(key, keys);
             REPEAT.set(repeats(event).then(|| (key, event, millis() + DELAY_BEFORE_REPEAT)));
+            break event;
+        }
+        // Only now: in a slow app, the key may have been released since the last event.
+        if let Some((key, event, due)) = repeat
+            && keys >> key & 1 != 0
+            && millis() >= due
+        {
+            REPEAT.set(Some((key, event, millis() + DELAY_BETWEEN_REPEATS)));
             break event;
         }
         if millis() >= deadline {

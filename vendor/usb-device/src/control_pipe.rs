@@ -62,6 +62,12 @@ impl<B: UsbBus> ControlPipe<'_, B> {
     pub fn reset(&mut self) {
         usb_trace!("Control pipe reset");
         self.state = ControlState::Idle;
+        self.discard_out();
+    }
+
+    /// Takes a packet out of the endpoint's buffer: one left there blocks all that follow.
+    fn discard_out(&mut self) {
+        let _ = self.ep_out.read(&mut [0; 64]);
     }
 
     pub fn handle_setup(&mut self) -> Option<Request> {
@@ -103,6 +109,7 @@ impl<B: UsbBus> ControlPipe<'_, B> {
 
                 if req.length as usize > self.buf.len() {
                     // Data stage won't fit in buffer
+                    self.set_error();
                     return None;
                 }
 
@@ -165,7 +172,7 @@ impl<B: UsbBus> ControlPipe<'_, B> {
                     "Control transfer completed. Current state: {:?}",
                     self.state
                 );
-                self.ep_out.read(&mut [])?;
+                self.discard_out();
                 self.state = ControlState::Idle;
             }
             _ => {
@@ -174,7 +181,7 @@ impl<B: UsbBus> ControlPipe<'_, B> {
                     "Discarding EP0 data due to unexpected state. Current state: {:?}",
                     self.state
                 );
-                self.ep_out.read(&mut [])?;
+                self.discard_out();
 
                 // Unexpected OUT packet
                 self.set_error()

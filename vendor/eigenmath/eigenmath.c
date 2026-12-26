@@ -654,9 +654,7 @@ void eval_noexpand(struct atom *p1);
 void eval_not(struct atom *p1);
 void eval_nroots(struct atom *p1);
 void nroots(void);
-void nfindroot(double cr[], double ci[], int n, double *par, double *pai);
 void fata(double cr[], double ci[], int n, double ar, double ai, double *far, double *fai);
-void nreduce(double cr[], double ci[], int n, double ar, double ai);
 double zabs(double r, double i);
 double urandom(void);
 void eval_number(struct atom *p1);
@@ -944,8 +942,6 @@ alloc_block(void)
 	struct atom *p;
 
 	if (block_count == MAXBLOCKS) {
-		tos = 0;
-		gc(); // prep for next run
 		stopf("out of memory");
 	}
 
@@ -977,7 +973,7 @@ alloc_vector(int nrow)
 struct atom *
 alloc_matrix(int nrow, int ncol)
 {
-	struct atom *p = alloc_tensor(nrow * ncol);
+	struct atom *p = alloc_tensor(port_times(nrow, ncol));
 	p->u.tensor->ndim = 2;
 	p->u.tensor->dim[0] = nrow;
 	p->u.tensor->dim[1] = ncol;
@@ -1085,8 +1081,8 @@ char *
 mstr(uint32_t *u)
 {
 	int i, k, n, r;
-	static char *buf;
-	static int len;
+	char *buf;
+	int len;
 
 	// estimate string length
 
@@ -1098,12 +1094,9 @@ mstr(uint32_t *u)
 
 	n = 1000 * (n / 1000 + 1);
 
-	if (n > len) {
-		if (buf)
-			free(buf);
-		buf = alloc_mem(n);
-		len = n;
-	}
+	port_buffer(&port_digits, n);
+	buf = port_digits.data;
+	len = port_digits.size;
 
 	u = mcopy(u);
 
@@ -1473,7 +1466,7 @@ uint32_t *
 mnew(int n)
 {
 	uint32_t *u;
-	u = alloc_mem((n + 1) * sizeof (uint32_t));
+	u = port_bignum((n + 1) * sizeof (uint32_t));
 	bignum_count++;
 	*u = n;
 	return u + 1;
@@ -1482,7 +1475,7 @@ mnew(int n)
 void
 mfree(uint32_t *u)
 {
-	free(u - 1);
+	port_bignum_free(u - 1);
 	bignum_count--;
 }
 
@@ -2777,17 +2770,26 @@ arccosh(void)
 			push_double(d);
 			return;
 		}
+		push_double(d <= -1.0 ? acosh(-d) : 0.0);
+		push(imaginaryunit);
+		push_double(acos(d < -1.0 ? -1.0 : d));
+		multiply();
+		add();
+		return;
 	}
 
 	// arccosh(z) = log(sqrt(z^2 - 1) + z)
 
 	if (isdouble(p1) || isdoublez(p1)) {
 		push(p1);
-		push(p1);
-		multiply();
 		push_double(-1.0);
 		add();
 		sqrtfunc();
+		push(p1);
+		push_double(1.0);
+		add();
+		sqrtfunc();
+		multiply();
 		push(p1);
 		add();
 		logfunc();
@@ -3069,7 +3071,7 @@ arctan(void)
 	}
 
 	if (car(Y) == symbol(TAN) && isplusone(X)) {
-		push(cadr(Y)); // x of tan(x)
+		port_arctan_tan(cadr(Y));
 		return;
 	}
 
@@ -3097,7 +3099,7 @@ arctan_numbers(struct atom *X, struct atom *Y)
 		y = pop_double();
 		if (y == 0.0) {
 			if (x < 0.0)
-				push_double(-M_PI);
+				push_double(M_PI);
 			else
 				push_double(0.0);
 		} else
@@ -3108,10 +3110,9 @@ arctan_numbers(struct atom *X, struct atom *Y)
 	// X and Y are rational numbers
 
 	if (iseqzero(Y)) {
-		if (isnegativenumber(X)) {
+		if (isnegativenumber(X))
 			push_symbol(PI);
-			negate();
-		} else
+		else
 			push_integer(0);
 		return;
 	}
@@ -3321,6 +3322,7 @@ argfunc(void)
 		evalf();
 	} else
 		push(p2);
+	port_principal();
 }
 
 // This is why Eigenmath returns -pi for the arg of a negative number:
@@ -3380,6 +3382,15 @@ arg_nib(void)
 		return;
 	}
 
+	h = port_sign(p1);
+	if (h) {
+		if (h < 0)
+			push_symbol(PI);
+		else
+			push_integer(0);
+		return;
+	}
+
 	if (car(p1) == symbol(ADD)) {
 		push(p1);
 		real();
@@ -3392,7 +3403,7 @@ arg_nib(void)
 			return;
 		}
 		if (iseqzero(x)) {
-			push_rational(1, 2);
+			push_rational(port_sign(y) < 0 ? -1 : 1, 2);
 			push_symbol(PI);
 			multiply();
 			return;
@@ -4681,7 +4692,7 @@ d_tensor_tensor(struct atom *p1, struct atom *p2)
 	n = p1->u.tensor->nelem;
 	m = p2->u.tensor->nelem;
 
-	p3 = alloc_tensor(n * m);
+	p3 = alloc_tensor(port_times(n, m));
 
 	for (i = 0; i < n; i++) {
 		for (j = 0; j < m; j++) {
@@ -4993,10 +5004,10 @@ eval_eigenvec(struct atom *p1)
 			if (fabs(p1->u.tensor->elem[n * i + j]->u.d - p1->u.tensor->elem[n * j + i]->u.d) > 1e-10)
 				stopf("eigenvec");
 
-	if (D)
-		free(D);
-	if (Q)
-		free(Q);
+	free(D);
+	D = NULL;
+	free(Q);
+	Q = NULL;
 
 	D = alloc_mem(n * n * sizeof (double));
 	Q = alloc_mem(n * n * sizeof (double));
@@ -5853,6 +5864,7 @@ factorial(void)
 {
 	int i, n;
 	double m;
+	uint32_t *a, *b, *t;
 	struct atom *p1;
 
 	p1 = pop();
@@ -5860,11 +5872,18 @@ factorial(void)
 	if (isposint(p1)) {
 		push(p1);
 		n = pop_integer();
-		push_integer(1);
+		if (n > 5000)
+			stopf("factorial overflow");
+		a = mint(1);
+		b = mint(1);
 		for (i = 2; i <= n; i++) {
-			push_integer(i);
-			multiply();
+			b[0] = i;
+			t = mmul(a, b);
+			mfree(a);
+			a = t;
 		}
+		mfree(b);
+		push_bignum(MPLUS, a, mint(1));
 		return;
 	}
 
@@ -5872,7 +5891,7 @@ factorial(void)
 		push(p1);
 		n = pop_integer();
 		m = 1.0;
-		for (i = 2; i <= n; i++)
+		for (i = 2; i <= n && m < HUGE_VAL; i++)
 			m *= i;
 		push_double(m);
 		return;
@@ -5955,7 +5974,7 @@ void
 floatfunc_subst(void)
 {
 	int h, i, n;
-	double a, b;
+	double a;
 	struct atom *p1;
 
 	p1 = pop();
@@ -5983,11 +6002,8 @@ floatfunc_subst(void)
 	}
 
 	if (isrational(p1)) {
-		a = mfloat(p1->u.q.a);
-		b = mfloat(p1->u.q.b);
-		if (isnegativenumber(p1))
-			a = -a;
-		push_double(a / b);
+		a = port_ratio(p1->u.q.a, p1->u.q.b);
+		push_double(isnegativenumber(p1) ? -a : a);
 		return;
 	}
 
@@ -7086,7 +7102,7 @@ inner(void)
 	nrow = p1->u.tensor->nelem / ncol;
 	mcol = p2->u.tensor->nelem / mrow;
 
-	p3 = alloc_tensor(nrow * mcol);
+	p3 = alloc_tensor(port_times(nrow, mcol));
 
 	for (i = 0; i < nrow; i++) {
 		for (j = 0; j < mcol; j++) {
@@ -7872,7 +7888,7 @@ char *const integral_tab[] = {
 	"1",
 // 69 (m=1)
 	"x^2 / (a + b x^2)^2",
-	"-x / (2 b (a + b x^2)) + arctan(sqrt(b/a) x) / (2 sqrt(a b^3))",
+	"-x / (2 b (a + b x^2)) + arctan(sqrt(b/a) x) sqrt(b/a) / (2 b^2)",
 	"1",
 // 69 (m=2)
 	"x^2 / (a + b x^2)^3",
@@ -8013,7 +8029,7 @@ char *const integral_tab[] = {
 	"1",
 
 	"arccos(a x)",
-	"x arccos(a x) + sqrt(1 - a^2 x^2) / a",
+	"x arccos(a x) - sqrt(1 - a^2 x^2) / a",
 	"1",
 
 	"arctan(a x)",
@@ -8698,7 +8714,7 @@ kronecker(void)
 	p = p2->u.tensor->dim[0];
 	q = p2->u.tensor->ndim == 1 ? 1 : p2->u.tensor->dim[1];
 
-	p3 = alloc_tensor(m * n * p * q);
+	p3 = alloc_tensor(port_times(port_times(m, n), port_times(p, q)));
 
 	// result matrix has (m * p) rows and (n * q) columns
 
@@ -8799,6 +8815,12 @@ logfunc(void)
 		return;
 	}
 
+	if (hasdouble(p1)) {
+		push(p1);
+		floatfunc();
+		p1 = pop();
+	}
+
 	if (iseqzero(p1)) {
 		push_symbol(LOG);
 		push_integer(0);
@@ -8825,12 +8847,6 @@ logfunc(void)
 		d = pop_double();
 		push_double(log(d));
 		return;
-	}
-
-	if (hasdouble(p1)) {
-		push(p1);
-		floatfunc();
-		p1 = pop();
 	}
 
 	// log(z) -> log(mag(z)) + i arg(z)
@@ -8860,6 +8876,9 @@ logfunc(void)
 		push_integer(1);
 		return;
 	}
+
+	if (port_polar(p1, NULL))
+		return;
 
 	// log(10) -> log(2) + log(5)
 
@@ -9110,6 +9129,12 @@ magfunc_nib(void)
 		return;
 	}
 
+	if (port_sign(p1) < 0) {
+		push(p1);
+		negate();
+		return;
+	}
+
 	// -1 to a power
 
 	if (car(p1) == symbol(POWER) && isminusone(cadr(p1))) {
@@ -9158,6 +9183,8 @@ magfunc_nib(void)
 		}
 		if (iseqzero(x)) {
 			push(y);
+			if (port_sign(y) < 0)
+				negate();
 			return;
 		}
 		push(x);
@@ -9194,7 +9221,7 @@ eval_minor(struct atom *p1)
 	if (!istensor(p2) || p2->u.tensor->ndim != 2 || p2->u.tensor->dim[0] != p2->u.tensor->dim[1])
 		stopf("minor");
 
-	if (i < 1 || i > p2->u.tensor->dim[0] || j < 0 || j > p2->u.tensor->dim[1])
+	if (i < 1 || i > p2->u.tensor->dim[0] || j < 1 || j > p2->u.tensor->dim[1])
 		stopf("minor");
 
 	push(p2);
@@ -9224,7 +9251,7 @@ eval_minormatrix(struct atom *p1)
 	if (!istensor(p2) || p2->u.tensor->ndim != 2)
 		stopf("minormatrix: matrix expected");
 
-	if (i < 1 || i > p2->u.tensor->dim[0] || j < 0 || j > p2->u.tensor->dim[1])
+	if (i < 1 || i > p2->u.tensor->dim[0] || j < 1 || j > p2->u.tensor->dim[1])
 		stopf("minormatrix: index err");
 
 	push(p2);
@@ -9384,6 +9411,7 @@ eval_multiply(struct atom *p1)
 		evalg();
 		p1 = cdr(p1);
 	}
+	port_matrix_product(h);
 	multiply_factors(tos - h);
 	expanding++;
 }
@@ -10057,7 +10085,6 @@ nroots(void)
 {
 	int h, i, n;
 	struct atom *A, *P, *X, *RE, *IM;
-	double ar, ai, d, xr, xi, yr, yi;
 	static double *cr, *ci;
 
 	X = pop();
@@ -10069,10 +10096,10 @@ nroots(void)
 
 	n = tos - h; // number of coeffs on stack
 
-	if (cr)
-		free(cr);
-	if (ci)
-		free(ci);
+	free(cr);
+	cr = NULL;
+	free(ci);
+	ci = NULL;
 
 	cr = alloc_mem(n * sizeof (double));
 	ci = alloc_mem(n * sizeof (double));
@@ -10100,50 +10127,14 @@ nroots(void)
 
 	tos = h; // pop all
 
-	// divide p(x) by leading coeff
-
-	xr = cr[n - 1];
-	xi = ci[n - 1];
-
-	d = xr * xr + xi * xi;
+	port_roots(cr, ci, n);
 
 	for (i = 0; i < n - 1; i++) {
-		yr = (cr[i] * xr + ci[i] * xi) / d;
-		yi = (ci[i] * xr - cr[i] * xi) / d;
-		cr[i] = yr;
-		ci[i] = yi;
-	}
-
-	cr[n - 1] = 1.0;
-	ci[n - 1] = 0.0;
-
-	// find roots
-
-	while (n > 1) {
-
-		nfindroot(cr, ci, n, &ar, &ai);
-
-		if (fabs(ar) < DELTA * fabs(ai))
-			ar = 0.0;
-
-		if (fabs(ai) < DELTA * fabs(ar))
-			ai = 0.0;
-
-		// push root
-
-		push_double(ar);
-		push_double(ai);
+		push_double(cr[i]);
+		push_double(ci[i]);
 		push(imaginaryunit);
 		multiply();
 		add();
-
-		// divide p(x) by x - a
-
-		nreduce(cr, ci, n, ar, ai);
-
-		// note: leading coeff of p(x) is still 1
-
-		n--;
 	}
 
 	n = tos - h; // number of roots on stack
@@ -10168,104 +10159,6 @@ nroots(void)
 	push(A);
 }
 
-void
-nfindroot(double cr[], double ci[], int n, double *par, double *pai)
-{
-	int i, j;
-	double d;
-	double ar, br, dfr, dxr, far, fbr, xr, yr;
-	double ai, bi, dfi, dxi, fai, fbi, xi, yi;
-
-	// if const term is zero then root is zero
-
-	// note: use exact zero, not "close to zero"
-
-	// term will be exactly zero from coeffs(), no need for arbitrary cutoff
-
-	if (cr[0] == 0.0 && ci[0] == 0.0) {
-		*par = 0.0;
-		*pai = 0.0;
-		return;
-	}
-
-	// secant method
-
-	for (i = 0; i < 100; i++) {
-
-		ar = urandom();
-		ai = urandom();
-
-		fata(cr, ci, n, ar, ai, &far, &fai);
-
-		br = ar;
-		bi = ai;
-
-		fbr = far;
-		fbi = fai;
-
-		ar = urandom();
-		ai = urandom();
-
-		for (j = 0; j < 1000; j++) {
-
-			fata(cr, ci, n, ar, ai, &far, &fai);
-
-			if (zabs(far, fai) < EPSILON) {
-				*par = ar;
-				*pai = ai;
-				return;
-			}
-
-			if (zabs(far, fai) < zabs(fbr, fbi)) {
-
-				xr = ar;
-				xi = ai;
-
-				ar = br;
-				ai = bi;
-
-				br = xr;
-				bi = xi;
-
-				xr = far;
-				xi = fai;
-
-				far = fbr;
-				fai = fbi;
-
-				fbr = xr;
-				fbi = xi;
-			}
-
-			// dx = b - a
-
-			dxr = br - ar;
-			dxi = bi - ai;
-
-			// df = fb - fa
-
-			dfr = fbr - far;
-			dfi = fbi - fai;
-
-			// y = dx / df
-
-			d = dfr * dfr + dfi * dfi;
-
-			if (d == 0.0)
-				break;
-
-			yr = (dxr * dfr + dxi * dfi) / d;
-			yi = (dxi * dfr - dxr * dfi) / d;
-
-			// a = b - y * fb
-
-			ar = br - (yr * fbr - yi * fbi);
-			ai = bi - (yr * fbi + yi * fbr);
-		}
-	}
-
-	stopf("nroots: convergence error");
-}
 
 // compute f at a
 
@@ -10297,28 +10190,6 @@ fata(double cr[], double ci[], int n, double ar, double ai, double *far, double 
 
 // divide by x - a
 
-void
-nreduce(double cr[], double ci[], int n, double ar, double ai)
-{
-	int k;
-
-	// divide
-
-	for (k = n - 1; k > 0; k--) {
-		cr[k - 1] += cr[k] * ar - ci[k] * ai;
-		ci[k - 1] += ci[k] * ar + cr[k] * ai;
-	}
-
-	if (zabs(cr[0], ci[0]) > DELTA)
-		stopf("nroots: residual error"); // not a root
-
-	// shift
-
-	for (k = 0; k < n - 1; k++) {
-		cr[k] = cr[k + 1];
-		ci[k] = ci[k + 1];
-	}
-}
 
 double
 zabs(double r, double i)
@@ -10431,7 +10302,7 @@ outer(void)
 	nrow = p1->u.tensor->nelem;
 	ncol = p2->u.tensor->nelem;
 
-	p3 = alloc_tensor(nrow * ncol);
+	p3 = alloc_tensor(port_times(nrow, ncol));
 
 	for (i = 0; i < nrow; i++)
 		for (j = 0; j < ncol; j++) {
@@ -10537,7 +10408,7 @@ eval_power(struct atom *p1)
 		evalg();
 	swap();
 
-	power();
+	port_matrix_power();
 
 	expanding++;
 }
@@ -10631,6 +10502,9 @@ power(void)
 		return;
 	}
 
+	if (port_polar(BASE, EXPO))
+		return;
+
 	// BASE is an integer?
 
 	if (isinteger(BASE)) {
@@ -10716,7 +10590,7 @@ power(void)
 
 	// (a ^ b) ^ c  -->  a ^ (b c)
 
-	if (car(BASE) == symbol(POWER)) {
+	if (car(BASE) == symbol(POWER) && !port_complex_power(BASE, EXPO)) {
 		push(cadr(BASE));
 		push(caddr(BASE));
 		push(EXPO);
@@ -11778,7 +11652,7 @@ power_complex_rational(struct atom *X, struct atom *Y, struct atom *EXPO)
 	push(EXPO);
 	multiply();
 	EXPO = pop();
-	power_minusone(EXPO);
+	port_unit(EXPO);
 
 	// result = sqrt(X^2 + Y^2) ^ (1/2 * EXPO) * (-1) ^ (EXPO * arctan(Y, X) / pi)
 
@@ -11960,7 +11834,12 @@ eval_product(struct atom *p1)
 
 	p1 = caddddr(p1);
 
-	save_symbol(p2);
+	if (j > k) {
+		push_integer(1);
+		return;
+	}
+
+	port_save_symbol(p2);
 
 	h = tos;
 
@@ -11972,10 +11851,7 @@ eval_product(struct atom *p1)
 		evalg();
 		if (j == k)
 			break;
-		if (j < k)
-			j++;
-		else
-			j--;
+		j++;
 		if (tos - h == 1000)
 			multiply_factors(1000); // to prevent stack overflow
 	}
@@ -11983,7 +11859,7 @@ eval_product(struct atom *p1)
 	multiply_factors(tos - h);
 
 	p1 = pop();
-	restore_symbol();
+	port_restore_symbol();
 	push(p1);
 }
 void
@@ -13817,7 +13693,12 @@ eval_sum(struct atom *p1)
 
 	p1 = caddddr(p1);
 
-	save_symbol(p2);
+	if (j > k) {
+		push_integer(0);
+		return;
+	}
+
+	port_save_symbol(p2);
 
 	h = tos;
 
@@ -13829,10 +13710,7 @@ eval_sum(struct atom *p1)
 		evalg();
 		if (j == k)
 			break;
-		if (j < k)
-			j++;
-		else
-			j--;
+		j++;
 		if (tos - h == 1000)
 			add_terms(1000); // to prevent stack overflow
 	}
@@ -13840,7 +13718,7 @@ eval_sum(struct atom *p1)
 	add_terms(tos - h);
 
 	p1 = pop();
-	restore_symbol();
+	port_restore_symbol();
 	push(p1);
 }
 void
@@ -13875,7 +13753,7 @@ tanfunc(void)
 	if (isdouble(p1)) {
 		push(p1);
 		d = pop_double();
-		d = tan(d);
+		d = port_tan(d);
 		push_double(d);
 		return;
 	}
@@ -13928,7 +13806,7 @@ tanfunc(void)
 	if (isdouble(p2)) {
 		push(p2);
 		d = pop_double();
-		d = tan(d * M_PI);
+		d = port_tan(d * M_PI);
 		push_double(d);
 		return;
 	}
@@ -13971,6 +13849,9 @@ tanfunc(void)
 		power();
 		multiply();
 		break;
+	case 90:
+	case 270:
+		stopf("tan: pole");
 	case 45:
 	case 225:
 		push_integer(1);
@@ -14335,7 +14216,7 @@ promote_tensor(void)
 
 	// alloc
 
-	p3 = alloc_tensor(nelem1 * nelem2);
+	p3 = alloc_tensor(port_times(nelem1, nelem2));
 
 	// merge dimensions
 
@@ -14766,7 +14647,7 @@ eval_zero(struct atom *p1)
 		n = pop_integer();
 		if (n < 2)
 			stopf("zero: dim err");
-		m *= n;
+		m = port_times(m, n);
 		p1 = cdr(p1);
 	}
 
@@ -14838,8 +14719,7 @@ evalg(void)
 void
 eval_nib(struct atom *p)
 {
-	if (interrupt)
-		stopf("interrupt");
+	port_poll(1);
 
 	// this is needed to prevent seg fault (STACKSIZE is greater than process stack)
 
@@ -15728,8 +15608,9 @@ fmt(void)
 	m = 1000 * (n / 1000 + 1); // round up
 
 	if (m > fmt_buf_len) {
-		if (fmt_buf)
-			free(fmt_buf);
+		free(fmt_buf);
+		fmt_buf = NULL;
+		fmt_buf_len = 0;
 		fmt_buf = alloc_mem(m);
 		fmt_buf_len = m;
 	}
@@ -17037,7 +16918,8 @@ fmt_putw(uint32_t w)
 void
 gc_poll(void)
 {
-	if (fcount == 0 && alloc_count > MAXBLOCKS * BLOCKSIZE / 10)
+	if (alloc_count > (fcount ? MAXBLOCKS * BLOCKSIZE / 4 : MAXBLOCKS * BLOCKSIZE / 10) ||
+	    port_bignum_bytes > 32768)
 		gc();
 }
 
@@ -17065,6 +16947,7 @@ gc(void)
 
 	for (i = 0; i < tos; i++)
 		untag(stack[i]);
+	port_untag_c_stack();
 
 	for (i = 0; i < 27 * BUCKETSIZE; i++) {
 		untag(symtab[i]);
@@ -17077,13 +16960,21 @@ gc(void)
 	free_list = NULL;
 	free_count = 0;
 
-	for (i = 0; i < block_count; i++)
+	for (i = 0; i < block_count; i++) {
+		struct atom *other = free_list;
+		int others = free_count;
+
 		for (j = 0; j < BLOCKSIZE; j++) {
 
 			p = mem[i] + j;
 
-			if (p->tag == 0)
+			if (p->tag == 0) {
+				if (p->atomtype == RATIONAL) {
+					port_bignum_keep(p->u.q.a - 1);
+					port_bignum_keep(p->u.q.b - 1);
+				}
 				continue;
+			}
 
 			// still tagged so it's unused, put on free list
 
@@ -17097,8 +16988,6 @@ gc(void)
 				usym_count--;
 				break;
 			case RATIONAL:
-				mfree(p->u.q.a);
-				mfree(p->u.q.b);
 				break;
 			case STR:
 				if (p->u.str)
@@ -17119,6 +17008,17 @@ gc(void)
 			free_list = p;
 			free_count++;
 		}
+
+		// Between evaluations, memory without atoms goes back to the app.
+		if (tos == 0 && free_count - others == BLOCKSIZE) {
+			free_list = other;
+			free_count = others;
+			free(mem[i]);
+			mem[i--] = mem[--block_count];
+		}
+	}
+
+	bignum_count = port_bignum_sweep();
 }
 
 void
@@ -17342,9 +17242,10 @@ outbuf_puts(char *s)
 	m = 1000 * ((outbuf_index + len) / 1000 + 1); // m is a multiple of 1000
 
 	if (m > outbuf_length) {
-		outbuf = realloc(outbuf, m);
-		if (outbuf == NULL)
+		char *grown = realloc(outbuf, m);
+		if (grown == NULL)
 			exit(1);
+		outbuf = grown;
 		outbuf_length = m;
 	}
 
@@ -17364,9 +17265,10 @@ outbuf_putc(int c)
 	m = 1000 * ((outbuf_index + 1) / 1000 + 1); // m is a multiple of 1000
 
 	if (m > outbuf_length) {
-		outbuf = realloc(outbuf, m);
-		if (outbuf == NULL)
+		char *grown = realloc(outbuf, m);
+		if (grown == NULL)
 			exit(1);
+		outbuf = grown;
 		outbuf_length = m;
 	}
 
@@ -17705,8 +17607,10 @@ isconst(struct atom *p)
 void
 run(char *buf)
 {
-	if (setjmp(jmpbuf))
+	if (setjmp(jmpbuf)) {
+		port_restore_symbols();
 		return;
+	}
 
 	tos = 0;
 	interrupt = 0;
@@ -17718,7 +17622,8 @@ run(char *buf)
 	errorflag = 0;
 	breakflag = 0;
 
-	if (zero == NULL) {
+	if (!port_ready) {
+		zero = one = minusone = imaginaryunit = NULL;
 		srand((unsigned) time(NULL));
 		init_symbol_table();
 		push_bignum(MPLUS, mint(0), mint(1));
@@ -17733,6 +17638,7 @@ run(char *buf)
 		list(3);
 		imaginaryunit = pop();
 		run_init_script();
+		port_ready = 1;
 	}
 
 	run_buf(buf);
@@ -17816,6 +17722,8 @@ char *const init_script =
 "hermite(x,n) = (-1)^n exp(x^2) d(exp(-x^2),x,n)\n"
 "binomial(n,k) = n! / k! / (n - k)!\n"
 "choose(n,k) = n! / k! / (n - k)!\n"
+"gcd(a,b) = test(b == 0,abs(a),gcd(b,mod(a,b)))\n"
+"lcm(a,b) = test(a b == 0,0,abs(a b) / gcd(a,b))\n"
 ;
 
 void
@@ -18352,8 +18260,9 @@ update_token_buf(char *a, char *b)
 	m = 1000 * (n / 1000 + 1); // m is a multiple of 1000
 
 	if (m > token_buf_len) {
-		if (token_buf)
-			free(token_buf);
+		free(token_buf);
+		token_buf = NULL;
+		token_buf_len = 0;
 		token_buf = alloc_mem(m);
 		token_buf_len = m;
 	}
@@ -18611,7 +18520,7 @@ push_double(double d)
 double
 pop_double(void)
 {
-	double a, b, d;
+	double d;
 	struct atom *p;
 	p = pop();
 	if (!isnum(p))
@@ -18619,9 +18528,7 @@ pop_double(void)
 	if (isdouble(p))
 		d = p->u.d;
 	else {
-		a = mfloat(p->u.q.a);
-		b = mfloat(p->u.q.b);
-		d = a / b;
+		d = port_ratio(p->u.q.a, p->u.q.b);
 		if (isnegativenumber(p))
 			d = -d;
 	}
@@ -18963,3 +18870,5 @@ init_symbol_table(void)
 		symtab[stab[i].index] = p;
 	}
 }
+
+#include "port_atoms.h"

@@ -26,6 +26,9 @@ impl Clock {
                 None => self.started_us = Some(now_us),
             }
         }
+        if self.tab.selected == 1 && self.started_us.is_none() && ui.take(Key::Backspace) {
+            self.accumulated_us = 0;
+        }
         ui.tabs(&[s.t("clock.clock"), s.t("clock.stopwatch")], &mut self.tab);
 
         let text_color = ui.theme.text;
@@ -46,12 +49,12 @@ impl Clock {
                 let total_us = self.accumulated_us + running;
                 let hundredths = total_us / 10_000;
                 let secs = hundredths / 100;
-                let time = format!(
-                    "{:02}:{:02}.{:02}",
-                    secs / 60 % 100,
-                    secs % 60,
-                    hundredths % 100
-                );
+                let (minutes, seconds) = (secs / 60, secs % 60);
+                let time = if minutes < 60 {
+                    format!("{minutes:02}:{seconds:02}.{:02}", hundredths % 100)
+                } else {
+                    format!("{}:{:02}:{seconds:02}", minutes / 60, minutes % 60)
+                };
                 ui.text(&time).font(Font::DisplayStrong).color(text_color);
 
                 ui.column().height(10).show(|_| {});
@@ -59,7 +62,7 @@ impl Clock {
                     ui.repaint_after(20);
                     s.t("clock.running")
                 } else if total_us > 0 {
-                    s.t("clock.paused")
+                    s.t("clock.paused_reset")
                 } else {
                     s.t("clock.ready")
                 };

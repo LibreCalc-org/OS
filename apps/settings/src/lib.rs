@@ -43,12 +43,9 @@ fn get_precision() -> u32 {
     if (1..=14).contains(&raw) { raw } else { 10 }
 }
 
-fn choice(ui: &mut Ui, key: &[u8], title: &str, options: &[&str]) {
+fn choice(ui: &mut Ui, icon: Icon, key: &[u8], title: &str, options: &[&str]) {
     let index = setting(key).unwrap_or(0) as usize % options.len();
-    if ui
-        .list_row(Icon::CircleDashed, title, options[index])
-        .clicked
-    {
+    if ui.list_row(icon, title, options[index]).clicked {
         set(key, ((index + 1) % options.len()) as u32);
     }
 }
@@ -66,7 +63,7 @@ fn auto_off(ui: &mut Ui, title: &str, never: &str) {
         0 => format!("5 min"),
         minutes => format!("{minutes} min"),
     };
-    if ui.list_row(Icon::CircleDashed, title, &shown).clicked {
+    if ui.list_row(Icon::Timer, title, &shown).clicked {
         let next = AUTO_OFF[(index + 1) % AUTO_OFF.len()];
         set(setting::AUTO_OFF, next);
     }
@@ -93,12 +90,12 @@ fn set(key: &[u8], value: u32) {
 
 struct Contributor {
     github: &'static str,
-    role: &'static str,
+    role: usize,
     avatar: &'static [u8],
 }
 
 macro_rules! contributor {
-    ($name:literal, $role:literal) => {
+    ($name:literal, $role:expr) => {
         Contributor {
             github: concat!("@", $name),
             role: $role,
@@ -107,13 +104,17 @@ macro_rules! contributor {
     };
 }
 
+const LEAD: usize = 0;
+const CONTRIBUTOR: usize = 1;
+const RETIRED: usize = 2;
+
 const CONTRIBUTORS: &[Contributor] = &[
-    contributor!("andr3i1010", "Lead Dev"),
-    contributor!("Bjarnos", "Lead Dev"),
-    contributor!("404BugX", "Contributor"),
-    contributor!("elaralia", "Contributor"),
-    contributor!("Gaphilly", "Contributor"),
-    contributor!("InformatiquePro", "Retired Dev"),
+    contributor!("andr3i1010", LEAD),
+    contributor!("Bjarnos", LEAD),
+    contributor!("404BugX", CONTRIBUTOR),
+    contributor!("elaralia", CONTRIBUTOR),
+    contributor!("Gaphilly", CONTRIBUTOR),
+    contributor!("InformatiquePro", RETIRED),
 ];
 
 /// How deep a page is, to slide forwards when going deeper and backwards when coming back.
@@ -196,43 +197,37 @@ fn main() -> u32 {
             .show(|ui| match page {
                 Page::Main => {
                     if ui
-                        .list_row(Icon::CircleDashed, s.t("settings.math"), "5")
+                        .list_row(Icon::Calculator, s.t("settings.math"), "3")
                         .clicked
                     {
                         page = Page::Math;
                     }
 
                     if ui
-                        .list_row(Icon::CircleDashed, s.t("settings.display"), "4")
+                        .list_row(Icon::Monitor, s.t("settings.display"), "4")
                         .clicked
                     {
                         page = Page::Display;
                     }
 
-                    if ui
-                        .list_row(Icon::CircleDashed, s.t("settings.system"), "4")
-                        .clicked
-                    {
+                    if ui.list_row(Icon::Cpu, s.t("settings.system"), "4").clicked {
                         page = Page::System;
                     }
 
                     if ui
-                        .list_row(Icon::CircleDashed, s.t("settings.storage"), "")
+                        .list_row(Icon::HardDrive, s.t("settings.storage"), "")
                         .clicked
                     {
                         page = Page::Storage;
                     }
 
-                    if ui
-                        .list_row(Icon::CircleDashed, s.t("clock.title"), "2")
-                        .clicked
-                    {
+                    if ui.list_row(Icon::Clock, s.t("clock.title"), "2").clicked {
                         clock.open();
                         page = Page::Clock;
                     }
 
                     if ui
-                        .list_row(Icon::CircleDashed, s.t("settings.about"), "LibreCalc")
+                        .list_row(Icon::Info, s.t("settings.about"), "LibreCalc")
                         .clicked
                     {
                         page = Page::About;
@@ -251,6 +246,7 @@ fn main() -> u32 {
                 Page::Math => {
                     choice(
                         ui,
+                        Icon::TriangleRight,
                         setting::ANGLE_UNIT,
                         s.t("settings.angle_unit"),
                         &[
@@ -262,6 +258,7 @@ fn main() -> u32 {
 
                     choice(
                         ui,
+                        Icon::Hash,
                         setting::DISPLAY_MODE,
                         s.t("settings.result_format"),
                         &[
@@ -273,31 +270,17 @@ fn main() -> u32 {
 
                     let prec_val = get_precision().to_string();
                     if ui
-                        .list_row(Icon::CircleDashed, s.t("settings.precision"), &prec_val)
+                        .list_row(
+                            Icon::DecimalsArrowRight,
+                            s.t("settings.precision"),
+                            &prec_val,
+                        )
                         .clicked
                     {
                         precision_input = prec_val;
                         precision_error = false;
                         page = Page::Precision;
                     }
-
-                    choice(
-                        ui,
-                        setting::INPUT_FORMAT,
-                        s.t("settings.input_format"),
-                        &[s.t("settings.natural"), s.t("settings.linear")],
-                    );
-
-                    choice(
-                        ui,
-                        setting::COMPLEX_FORMAT,
-                        s.t("settings.complex_format"),
-                        &[
-                            s.t("settings.real"),
-                            s.t("settings.cartesian"),
-                            s.t("settings.polar"),
-                        ],
-                    );
 
                     if ui.button(s.t("settings.back")).clicked {
                         page = Page::Main;
@@ -335,6 +318,7 @@ fn main() -> u32 {
 
                     choice(
                         ui,
+                        Icon::Type,
                         setting::PYTHON_FONT,
                         s.t("settings.python_font"),
                         &[s.t("settings.large"), s.t("settings.small")],
@@ -347,11 +331,7 @@ fn main() -> u32 {
 
                 Page::System => {
                     if ui
-                        .list_row(
-                            Icon::CircleDashed,
-                            s.t("settings.language"),
-                            s.native_name(),
-                        )
+                        .list_row(Icon::Languages, s.t("settings.language"), s.native_name())
                         .clicked
                     {
                         let next = (s as u32 + 1) % Lang::ALL.len() as u32;
@@ -363,7 +343,7 @@ fn main() -> u32 {
                     let cur_m = (raw_time >> 8) & 0xFF;
                     let time_str = format!("{:02}:{:02}", cur_h, cur_m);
                     if ui
-                        .list_row(Icon::CircleDashed, s.t("settings.time"), &time_str)
+                        .list_row(Icon::Clock, s.t("settings.time"), &time_str)
                         .clicked
                     {
                         page = Page::Time;
@@ -371,15 +351,9 @@ fn main() -> u32 {
 
                     auto_off(ui, s.t("settings.auto_off"), s.t("settings.never"));
 
-                    let charging_led =
-                        librecalc_abi::setting(setting::CHARGING_LED) != Ok(0);
+                    let charging_led = librecalc_abi::setting(setting::CHARGING_LED) != Ok(0);
                     ui.toggle(s.t("settings.charging_led"), charging_led)
-                        .on_change(|on| {
-                            let _ = librecalc_abi::set_setting(
-                                setting::CHARGING_LED,
-                                u32::from(on),
-                            );
-                        });
+                        .on_change(|on| set(setting::CHARGING_LED, u32::from(on)));
 
                     if ui.button(s.t("settings.back")).clicked {
                         page = Page::Main;
@@ -444,19 +418,24 @@ fn main() -> u32 {
                         });
 
                     for buttons in [
-                        [("- 1 h", (h + 23) % 24, m), ("+ 1 h", (h + 1) % 24, m)],
-                        [
-                            ("- 10 min", h, (m + 50) % 60),
-                            ("+ 10 min", h, (m + 10) % 60),
-                        ],
-                        [("- 1 min", h, (m + 59) % 60), ("+ 1 min", h, (m + 1) % 60)],
+                        [("- 1 h", -60), ("+ 1 h", 60)],
+                        [("- 10 min", -10), ("+ 10 min", 10)],
+                        [("- 1 min", -1), ("+ 1 min", 1)],
                     ] {
                         ui.row().gap(6).show(|ui| {
-                            for (label, hours, minutes) in buttons {
+                            for (label, minutes) in buttons {
                                 ui.column().grow(1).show(|ui| {
                                     if ui.button(label).clicked {
+                                        let time = ((h * 60 + m) as i32 + minutes)
+                                            .rem_euclid(24 * 60)
+                                            as u32;
+                                        // The minute buttons also start the minute, to set
+                                        // the clock by another one.
+                                        let sec = if minutes % 60 == 0 { sec } else { 0 };
                                         graphite_ui::shared::saved(librecalc_abi::set_time(
-                                            hours, minutes, 0,
+                                            time / 60,
+                                            time % 60,
+                                            sec,
                                         ));
                                     }
                                 });
@@ -472,7 +451,7 @@ fn main() -> u32 {
                 Page::About => {
                     if ui
                         .list_row(
-                            Icon::CircleDashed,
+                            Icon::Users,
                             s.t("settings.contributors"),
                             &format!("{}", CONTRIBUTORS.len()),
                         )
@@ -488,7 +467,7 @@ fn main() -> u32 {
 
                     let bat_raw = librecalc_abi::battery().unwrap_or(0);
                     let bat_pct = bat_raw & 0xFF;
-                    let charging = (bat_raw >> 8) != 0;
+                    let charging = bat_raw >> 8 & 1 != 0;
                     let bat_str = if charging {
                         format!("{bat_pct}% +")
                     } else {
@@ -530,7 +509,9 @@ fn main() -> u32 {
                                 ui.image(contrib.avatar, 32, 32).radius(16);
                                 ui.column().grow(1).gap(2).show(|ui| {
                                     ui.text(contrib.github).font(Font::BodyStrong).color(accent);
-                                    ui.text(contrib.role).font(Font::Small).color(secondary);
+                                    ui.text(s.list("settings.roles")[contrib.role])
+                                        .font(Font::Small)
+                                        .color(secondary);
                                 });
                             });
                     }

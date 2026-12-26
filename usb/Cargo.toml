@@ -1,0 +1,13 @@
+[package]
+name = "librecalc-usb"
+description = "Requests from the computer's tools, for the apps that answer them over USB"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+bench = false
+
+[dependencies]
+librecalc-abi.workspace = true

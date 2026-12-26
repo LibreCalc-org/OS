@@ -99,16 +99,15 @@ fn dot(x: f64, y: f64, width: i32, color: u16) {
         );
         return;
     }
+    // An odd width has a pixel in its center, an even one the corner between four.
     let radius = f64::from(width) / 2.0;
-    let (top, bottom) = (
-        libm::round(y - radius) as i32,
-        libm::round(y + radius) as i32,
-    );
-    for row in top..bottom {
-        let dy = f64::from(row) + 0.5 - y;
-        let half = libm::sqrt((radius * radius - dy * dy).max(0.0));
-        let (start, end) = (libm::round(x - half) as i32, libm::round(x + half) as i32);
-        canvas::fill_rect(start, row, (end - start).max(1), 1, color);
+    let odd = width % 2;
+    let (x, y) = (libm::round(x) as i32, libm::round(y) as i32);
+    for row in -(width / 2)..width / 2 + odd {
+        let dy = f64::from(row) + f64::from(1 - odd) / 2.0;
+        let half = libm::sqrt(radius * radius - dy * dy);
+        let half = libm::round(half - f64::from(odd) / 2.0) as i32;
+        canvas::fill_rect(x - half, y + row, 2 * half + odd, 1, color);
     }
 }
 
@@ -144,11 +143,9 @@ unsafe extern "C" fn lc_turtle_write(text: *const u8, length: usize, x: f64, y: 
     let text = String::from_utf8_lossy(bytes);
     let (x, y) = screen(x, y);
     let height = i32::from(graphite_ui::text_size("A", Font::Body).height);
-    canvas::draw_text(
-        &text,
-        libm::round(x) as i32,
-        libm::round(y) as i32 - height,
-        color,
-        Font::Body,
-    );
+    let (x, y) = (libm::round(x) as i32, libm::round(y) as i32);
+    // The last line is the one at the turtle, as in CPython.
+    for (index, line) in (1..).zip(text.rsplit('\n')) {
+        canvas::draw_text(line, x, y - index * height, color, Font::Body);
+    }
 }

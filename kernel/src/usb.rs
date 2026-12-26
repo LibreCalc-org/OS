@@ -154,18 +154,27 @@ pub fn release(owner: u32) {
         else {
             return;
         };
-        let registers = unsafe { &*stm32h725::OTG1_HS_DEVICE::ptr() };
-        registers.dctl().modify(|_, w| w.sdis().set_bit());
         device.interface.owner = None;
-        device.interface.reset();
-        // Only a new host reset may make the old endpoint FIFOs usable again.
-        device.interface.resetting = true;
+        device.disconnect();
         let end = micros() + 3_000;
         while micros() < end {
             core::hint::spin_loop();
         }
-        registers.dctl().modify(|_, w| w.sdis().clear_bit());
+        connect();
     });
+}
+
+pub fn disconnect() {
+    cortex_m::interrupt::free(|cs| {
+        if let Some(device) = DEVICE.borrow(cs).borrow_mut().as_mut() {
+            device.disconnect();
+        }
+    });
+}
+
+pub fn connect() {
+    let registers = unsafe { &*stm32h725::OTG1_HS_DEVICE::ptr() };
+    registers.dctl().modify(|_, w| w.sdis().clear_bit());
 }
 
 #[interrupt]
@@ -199,6 +208,14 @@ fn OTG_HS() {
 }
 
 impl Device {
+    fn disconnect(&mut self) {
+        let registers = unsafe { &*stm32h725::OTG1_HS_DEVICE::ptr() };
+        registers.dctl().modify(|_, w| w.sdis().set_bit());
+        self.interface.reset();
+        // Only a new host reset may make the old endpoint FIFOs usable again.
+        self.interface.resetting = true;
+    }
+
     /// Whether a host is attached. Hosts that supply no VBUS, such as an ESP32-S3 acting as a
     /// network bridge, are only seen while configured: unplugging them suspends the bus.
     fn present(&self) -> bool {

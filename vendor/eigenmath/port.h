@@ -109,5 +109,38 @@ double ldexp(double x, int exponent);
 void printbuf(char *s, int color);
 char *readfile(char *filename);
 int port_stack_low(void);
+extern int port_ready;
+extern int port_bignum_bytes;
+void *port_bignum(size_t size);
+void port_bignum_free(void *p);
+void port_bignum_keep(void *p);
+int port_bignum_sweep(void);
+struct port_buffer {
+	char *data;
+	int size;
+};
+extern struct port_buffer port_digits;
+void port_buffer(struct port_buffer *buffer, int size);
+int port_times(int a, int b);
+void port_poll(int work);
+void port_untag_c_stack(void);
+void port_roots(double *re, double *im, int n);
+
+// port_atoms.h.
+struct atom;
+double port_ratio(uint32_t *a, uint32_t *b);
+double port_tan(double x);
+int port_sign(struct atom *p);
+int port_complex_power(struct atom *p, struct atom *c);
+int port_polar(struct atom *p, struct atom *c);
+void port_unit(struct atom *EXPO);
+void port_arctan_tan(struct atom *x);
+void port_principal(void);
+void port_matrix_product(int h);
+void port_matrix_power(void);
+void port_save_symbol(struct atom *p);
+void port_restore_symbol(void);
+void port_restore_symbols(void);
+void port_untag_stack(uintptr_t *from, uintptr_t *to);
 
 #endif

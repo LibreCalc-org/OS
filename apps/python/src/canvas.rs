@@ -59,6 +59,10 @@ pub fn finish() {
 }
 
 pub fn stop() {
+    if active() {
+        let background = console::STYLE.with(|style| style.theme.background);
+        let _ = librecalc_abi::display_fill_rect(screen(0, 0, WIDTH, HEIGHT), background.into());
+    }
     ACTIVE.with(|active| *active = false);
     crate::turtle::forget();
 }
@@ -173,16 +177,24 @@ pub fn draw_string(text: &str, x: i32, y: i32, color: u16, background: u16) {
             if index > 0 {
                 column = column.saturating_add(TAB_CHARS * CHAR_WIDTH);
             }
-            let run: Vec<char> = run.chars().filter(|&character| character != '\r').collect();
-            draw_run(&run, column, row, color, background);
-            column = column.saturating_add(run.len() as i32 * CHAR_WIDTH);
+            let run = || run.chars().filter(|&character| character != '\r');
+            let count = run().count() as i32;
+            draw_run(run(), count, column, row, color, background);
+            column = column.saturating_add(count * CHAR_WIDTH);
         }
         (column, row) = (0, row + CHAR_HEIGHT);
     }
 }
 
-fn draw_run(text: &[char], x: i32, y: i32, color: u16, background: u16) {
-    let width = (text.len() as i32).saturating_mul(CHAR_WIDTH);
+fn draw_run(
+    text: impl Iterator<Item = char>,
+    count: i32,
+    x: i32,
+    y: i32,
+    color: u16,
+    background: u16,
+) {
+    let width = count.saturating_mul(CHAR_WIDTH);
     let Some((left, top, width, height)) = clip(x, y, width, CHAR_HEIGHT) else {
         return;
     };
@@ -198,11 +210,15 @@ fn draw_run(text: &[char], x: i32, y: i32, color: u16, background: u16) {
     }];
     let line_height = graphite_ui::text_size("A", Font::Body).height;
     let mut buffer = [0; 4];
-    for (index, &character) in text.iter().enumerate() {
+    for (index, character) in text.enumerate() {
+        let left = x.saturating_add(index as i32 * CHAR_WIDTH);
+        if left <= -CHAR_WIDTH || left >= WIDTH {
+            continue;
+        }
         let glyph: &str = character.encode_utf8(&mut buffer);
         let size = graphite_ui::text_size(glyph, Font::Body);
         let rect = Rect {
-            x: (x + index as i32 * CHAR_WIDTH) as i16 + (CHAR_WIDTH as i16 - size.width) / 2,
+            x: left as i16 + (CHAR_WIDTH as i16 - size.width) / 2,
             y: (y + TOP) as i16 + (CHAR_HEIGHT as i16 - line_height) / 2,
             ..size
         };

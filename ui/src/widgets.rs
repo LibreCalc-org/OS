@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{Align, Font, Icon, Response, Theme, Ui, text_size};
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use librecalc_shared::shared;
 use n0120_hardware::keyboard::{InputMode, Key};
 
@@ -33,6 +33,61 @@ impl Response {
             click();
         }
     }
+}
+
+const DIALOG_WIDTH: i16 = 268;
+
+pub fn wrap(text: &str, font: Font, width: i16) -> Vec<String> {
+    let mut lines = alloc::vec![String::new()];
+    for word in text.split(' ') {
+        let line = lines.last_mut().unwrap();
+        let start = line.len();
+        if start > 0 {
+            line.push(' ');
+        }
+        line.push_str(word);
+        if start > 0 && text_size(line, font).width > width {
+            line.truncate(start);
+            lines.push(word.into());
+        }
+        while text_size(lines.last().unwrap(), font).width > width {
+            let line = lines.last_mut().unwrap();
+            let mut end = line.len();
+            while text_size(&line[..end], font).width > width {
+                end = line.floor_char_boundary(end - 1);
+            }
+            let rest = line.split_off(end);
+            lines.push(rest);
+        }
+    }
+    lines
+}
+
+pub fn fit(text: &str, font: Font, width: i16) -> String {
+    let mut text = String::from(text);
+    if text_size(&text, font).width > width {
+        while text_size(&alloc::format!("{text}..."), font).width > width && text.pop().is_some() {}
+        text += "...";
+    }
+    text
+}
+
+pub fn external_apps() -> Vec<&'static librecalc_abi::ExternalAppHeader> {
+    let count = librecalc_abi::external_apps(&mut []).unwrap_or(0) as usize;
+    let mut headers = alloc::vec![0; count];
+    let count = librecalc_abi::external_apps(&mut headers).unwrap_or(0) as usize;
+    headers.truncate(count);
+    headers
+        .iter()
+        .map(|&address| unsafe { &*(address as *const librecalc_abi::ExternalAppHeader) })
+        .collect()
+}
+
+/// Never 0, which is an app's own overlay.
+fn id(title: &str) -> u32 {
+    title.bytes().fold(0x811C_9DC5, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    }) | 1
 }
 
 impl Ui {
@@ -101,13 +156,21 @@ impl Ui {
             });
     }
 
+    #[shared("librecalc_ui_hints", Ui)]
     pub fn hints(&mut self, hints: &[(&str, &str)]) {
         let Theme {
             track, secondary, ..
         } = self.theme;
+        let gaps = 2 * hints.len() as i16 - 1;
+        let texts: i16 = hints
+            .iter()
+            .map(|(key, action)| {
+                text_size(key, Font::SmallStrong).width + 10 + text_size(action, Font::Small).width
+            })
+            .sum();
         self.row()
             .padding(12, 5)
-            .gap(12)
+            .gap(((296 - texts) / gaps.max(1)).clamp(4, 12))
             .align(Align::Center)
             .show(|ui| {
                 for &(key, action) in hints {
@@ -301,10 +364,17 @@ impl Ui {
             secondary, accent, ..
         } = self.theme;
         let focused = self.focusables == self.focus;
+        let mut shown = value;
+        if focused && let Some((rect, _)) = self.targets.get(self.focusables) {
+            while rect.width > 23 && text_size(shown, Font::Body).width > rect.width - 23 {
+                let first = shown.chars().next().map_or(0, char::len_utf8);
+                shown = &shown[first..];
+            }
+        }
         let response = self.item(|ui| {
             ui.row().gap(1).align(Align::Center).show(|ui| {
-                if !value.is_empty() {
-                    ui.text(value);
+                if !shown.is_empty() {
+                    ui.text(shown);
                 }
                 if focused {
                     ui.column().width(1).height(16).background(accent);
@@ -375,17 +445,27 @@ impl Ui {
         Change(next)
     }
 
+    #[shared("librecalc_ui_dialog", Ui)]
     pub fn dialog(&mut self, title: &str, message: &str, buttons: &[&str]) -> Change<usize> {
         let (secondary, mut picked) = (self.theme.secondary, None);
         let back = self.panel(Align::Center, |ui| {
-            ui.text(title).font(Font::TitleStrong);
-            ui.text(message).color(secondary);
+            ui.column().show(|ui| {
+                for line in wrap(title, Font::TitleStrong, DIALOG_WIDTH) {
+                    ui.text(&line).font(Font::TitleStrong);
+                }
+            });
+            ui.column().show(|ui| {
+                for line in wrap(message, Font::Body, DIALOG_WIDTH) {
+                    ui.text(&line).color(secondary);
+                }
+            });
             ui.grid(buttons.len() as i16).gap(8).show(|ui| {
                 for (index, button) in buttons.iter().enumerate() {
                     ui.button(button).on_click(|| picked = Some(index));
                 }
             });
         });
+        self.modal_id = id(title);
         Change(picked.or(back.then_some(0)))
     }
 
@@ -409,6 +489,7 @@ impl Ui {
                 }
             });
         });
+        self.modal_id = id(title);
         Change(picked.or(back.then_some(None)))
     }
     fn panel(&mut self, place: Align, content: impl FnOnce(&mut Ui)) -> bool {

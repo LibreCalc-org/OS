@@ -51,9 +51,9 @@ pub(crate) fn ahb_frequency() -> u32 {
 pub fn initialize_system(mhz: u32) {
     assert!(mhz == STOCK_CPU_MHZ || mhz == FAST_CPU_MHZ || mhz == EPSILON_CPU_MHZ);
     let fast = mhz != STOCK_CPU_MHZ;
-    // CSI is 4 MHz; the wide VCO wants a 2 MHz reference, stock uses 1 MHz
-    let divm: u8 = if fast { 2 } else { 4 };
-    let divn = (mhz * u32::from(divm) / 4 - 1) as u16;
+    // CSI is 4 MHz; the wide VCO wants a reference of at least 2 MHz
+    let divm = 2;
+    let divn = (mhz / 2 - 1) as u16;
 
     let flash = unsafe { &*stm32h725::FLASH::ptr() };
     let pwr = unsafe { &*stm32h725::PWR::ptr() };
@@ -86,7 +86,7 @@ pub fn initialize_system(mhz: u32) {
         && pll.divr1en().is_disabled()
         && pll.pll1fracen().bit_is_clear()
         && pll.pll1vcosel().is_wide_vco()
-        && pll.pll1rge().is_range1() != fast
+        && pll.pll1rge().bits() == 1
         && rcc.pll1fracr().read().fracn1().bits() == 0
         && dividers.divn1().bits() == divn
         && dividers.divp1().is_div1()
@@ -157,7 +157,7 @@ pub fn initialize_system(mhz: u32) {
                 .pll1vcosel()
                 .wide_vco()
                 .pll1rge()
-                .bits(u8::from(fast))
+                .bits(1)
                 .divp1en()
                 .enabled()
                 .divq1en()
@@ -357,6 +357,8 @@ pub extern "C" fn suspend() {
 }
 
 pub fn power_off() -> ! {
+    screen_off();
+    delay_us(5_000);
     // Put the keypad lines in analog mode and remove pulls to avoid standby current.
     let columns = keyboard_columns();
     for (port, pins) in [(GPIOA, &KEYBOARD_ROWS[..]), (GPIOC, &columns[..])] {
@@ -402,14 +404,15 @@ pub fn screen_on(level: u8) -> Backlight {
     Backlight::new(level)
 }
 
-pub fn standby(level: u8) -> Backlight {
+/// Stops the core until OnOff is pressed (true) or a charger is plugged in. The screen has to be
+/// off, and OnOff released.
+pub fn standby() -> bool {
     let row = u32::from(KEYBOARD_ROWS[Key::OnOff as usize / 6]);
-    let released = || {
-        while Key::OnOff.is_pressed(read_keyboard()) {}
-        delay_us(20_000);
-    };
-    released();
-    screen_off();
+    let home = u32::from(keyboard_columns()[Key::Home as usize % 6]);
+    const VBUS: u32 = 9; // PA9, high when plugged in.
+    const CHARGING: u32 = 10; // PC10, low while charging.
+    let power = || (crate::usb_powered(), crate::battery_is_charging());
+    let (plugged, charging) = power();
 
     // OnOff's column has a strong pull-up on both revisions; use the PA0 row's rising edge.
     let rcc = unsafe { &*stm32h725::RCC::ptr() };
@@ -418,22 +421,31 @@ pub fn standby(level: u8) -> Backlight {
     let syscfg = stm32h725::SYSCFG::ptr() as usize;
     set_field(GPIOA, 0x00, row * 2, 2, 0);
     set_field(GPIOA, 0x0C, row * 2, 2, 2);
-    set_field(syscfg, 0x08 + row as usize / 4 * 4, row % 4 * 4, 4, 0);
-    unsafe { write_volatile((exti + 0x88) as *mut u32, 1 << row) };
-    set_field(exti, 0x00, row, 1, 1); // RTSR1: rising edge
-    set_field(exti, 0x84, row, 1, 1); // CPUEMR1: wake-up event
+    // HOME is on the same row: with its pull-up it could raise the row too.
+    set_field(GPIOC, 0x0C, home * 2, 2, 0);
+    // The line, its port (A = 0, C = 2) and the register of the edge: rising 0x00, falling 0x04.
+    let wake = [(row, 0, 0x00), (VBUS, 0, 0x00), (CHARGING, 2, 0x04)];
+    for (line, port, edge) in wake {
+        set_field(syscfg, 0x08 + line as usize / 4 * 4, line % 4 * 4, 4, port);
+        unsafe { write_volatile((exti + 0x88) as *mut u32, 1 << line) };
+        set_field(exti, edge, line, 1, 1);
+        set_field(exti, 0x84, line, 1, 1); // CPUEMR1: wake-up event
+    }
     unsafe { cortex_m::Peripherals::steal().SCB }.set_sleepdeep();
     // Through the trampoline: suspend turns off the external flash this code runs from.
     unsafe { ((*TRAMPOLINE).suspend)() };
     unsafe { cortex_m::Peripherals::steal().SCB }.clear_sleepdeep();
-    set_field(exti, 0x84, row, 1, 0);
-    set_field(exti, 0x00, row, 1, 0);
+    for (line, _, edge) in wake {
+        set_field(exti, 0x84, line, 1, 0);
+        set_field(exti, edge, line, 1, 0);
+    }
+    set_field(GPIOC, 0x0C, home * 2, 2, 1);
     set_field(GPIOA, 0x0C, row * 2, 2, 0);
     set_field(GPIOA, 0x00, row * 2, 2, 1);
 
-    let backlight = screen_on(level);
-    released();
-    backlight
+    let now = power();
+    let charger = now.0 && !plugged || now.1 && !charging;
+    !charger || Key::OnOff.is_pressed(read_keyboard())
 }
 
 // function to update a bitfield in a hardware reg, do not replace
@@ -454,6 +466,6 @@ pub(crate) fn set_alternate_function(port: usize, pin: u32, function: u32) {
     set_field(port, offset, (pin % 8) * 4, 4, function);
 }
 
-pub(crate) fn delay_us(microseconds: u32) {
+pub fn delay_us(microseconds: u32) {
     cortex_m::asm::delay(CPU_MHZ.load(Ordering::Relaxed).saturating_mul(microseconds));
 }

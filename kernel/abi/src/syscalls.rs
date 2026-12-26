@@ -12,12 +12,14 @@ macro_rules! syscall_definitions {
                 copy(env!("CARGO_PKG_VERSION"), buffer)
             }
             0x01 => fn abi_version(buffer: &mut [u8]) -> &str {
-                copy("2.3.0", buffer)
+                copy("2.4.0", buffer)
             }
             0x02 => fn reset() -> () {
+                let _ = crate::process::save_files(owner, false);
                 n0120_hardware::reset()
             }
             0x03 => fn power_off() -> () {
+                let _ = crate::process::save_files(owner, false);
                 n0120_hardware::power_off()
             }
             0x10 => fn exit(code: u32) -> () {
@@ -76,7 +78,7 @@ macro_rules! syscall_definitions {
                 if !crate::process::is_boot_app(owner) {
                     return Err(Error::EACCES);
                 }
-                Ok(crate::external_apps::erase_next())
+                crate::external_apps::erase_next()
             }
             /// A region's free bytes in the high half, its whole length in the low half. The free
             /// bytes may be in several runs: `external_app_space` is the largest app that fits.
@@ -123,8 +125,9 @@ macro_rules! syscall_definitions {
             0x22 => fn display_wait_for_vblank() -> () {
                 n0120_hardware::wait_for_vblank().then_some(()).ok_or(Error::ETIMEDOUT)
             }
+            /// Microseconds since the calculator started, also counting while it is off.
             0x40 => fn uptime() -> u64 {
-                Ok(n0120_hardware::micros())
+                Ok(crate::keyboard::uptime())
             }
             0x31 => fn wait_event(keys: u64, timeout_us: u32) -> u64 {
                 Ok(crate::keyboard::wait_event(owner, next, keys, timeout_us))
@@ -134,20 +137,28 @@ macro_rules! syscall_definitions {
                 if owner != 0 {
                     crate::keyboard::sleep_until(owner, next, end);
                 }
-                while n0120_hardware::micros() < end {
+                while next.is_none() && n0120_hardware::micros() < end {
                     n0120_hardware::sleep_until(end.min(crate::keyboard::screen_deadline(false).0));
                 }
+                Ok(())
+            }
+            /// Restarts the time after which the calculator turns itself off, for an app that works
+            /// without keys being pressed.
+            0x42 => fn stay_awake() -> () {
+                crate::keyboard::stay_awake();
                 Ok(())
             }
             0x50 => fn led_set(color: u32) -> () {
                 crate::led::set(color as u16);
                 Ok(())
             }
+            /// The percentage in the low byte, then bit 8 for charging and bit 9 for plugged in.
             0x60 => fn battery() -> u32 {
                 let percent = n0120_hardware::battery_percentage().map_err(|_| Error::EIO)?;
                 let full = n0120_hardware::battery_is_full();
                 let charging = n0120_hardware::battery_is_charging() && !full;
-                Ok(u32::from(percent) | u32::from(charging) << 8)
+                let plugged = n0120_hardware::usb_powered();
+                Ok(u32::from(percent) | u32::from(charging) << 8 | u32::from(plugged) << 9)
             }
             0x61 => fn battery_millivolts() -> u32 {
                 let volts = n0120_hardware::battery_voltage().map_err(|_| Error::EIO)?;
@@ -161,9 +172,8 @@ macro_rules! syscall_definitions {
                 let m = minutes.min(59);
                 let s = seconds.min(59);
                 let time = (h << 16) | (m << 8) | s;
-                crate::storage::set(librecalc_abi::setting::TIME, &time.to_le_bytes())?;
                 n0120_hardware::set_time(h, m, s);
-                Ok(())
+                crate::storage::set(librecalc_abi::setting::TIME, &time.to_le_bytes())
             }
             0x70 => fn usb_read(buffer: &mut [u8]) -> u32 {
                 crate::usb::read(owner, buffer)

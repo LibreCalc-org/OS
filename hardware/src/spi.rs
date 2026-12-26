@@ -102,15 +102,14 @@ pub fn erase_external_flash<const BOOTLOADER: bool>(address: u32) -> Result<(), 
         .checked_sub(EXTERNAL_FLASH_START)
         .filter(|offset| *offset < EXTERNAL_FLASH_END - EXTERNAL_FLASH_START)
         .ok_or("invalid external flash erase address")?;
-    let (instruction, length) = if offset < 0x8000 && offset & 0xFFF == 0 {
-        (0x20, 0x1000)
-    } else if offset == 0x8000 {
-        (0x52, 0x8000)
-    } else if offset >= 0x1_0000 && offset & 0xFFFF == 0 {
-        (0xD8, 0x1_0000)
-    } else {
-        return Err("invalid external flash erase address");
+    let (instruction, length) = match offset {
+        0..0x8000 => (0x20, 0x1000),
+        0x8000..0x1_0000 => (0x52, 0x8000),
+        _ => (0xD8, 0x1_0000),
     };
+    // DfuSe sends an address inside the sector, not necessarily its start.
+    let offset = offset & !(length as u32 - 1);
+    let address = EXTERNAL_FLASH_START + offset;
 
     flash_operation(address, length, || {
         leave_memory_mapped()?;
@@ -147,6 +146,7 @@ pub fn program_external_flash<const BOOTLOADER: bool>(
             }
             let page = unsafe { core::slice::from_raw_parts(page.as_ptr().cast(), length) };
             leave_memory_mapped()?;
+            clear_block_protection::<BOOTLOADER>()?;
             write_enable()?;
             // Stock firmware tries both quad-program variants for BOM compatibility.
             let offset = address - EXTERNAL_FLASH_START;

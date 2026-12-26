@@ -6,6 +6,8 @@
     "force_closed_why": "SHIFT, ALPHA en HOME sluiten elke app.",
     "not_opened": "{app} kon niet openen",
     "not_opened_why": "Te veel apps open, of geheugen vol.",
+    "files_not_saved": "{app}: bestanden niet bewaard",
+    "long_name_why": "Een bestandsnaam is langer dan 60 bytes.",
     "not_saved": "Niet opgeslagen",
     "not_saved_why": "Maak ruimte vrij: Instellingen > Opslag."
   },
@@ -26,6 +28,7 @@
     "delete_title": "{app} verwijderen?",
     "delete_why": "Een computer vroeg om deze app te verwijderen.",
     "delete_lost": "Je kunt deze app alleen herstellen door hem opnieuw te installeren.",
+    "delete_older": "Deze oude kopie kan weg. De bestanden blijven.",
     "deleting": "{app} verwijderen",
     "preparing": "{app} voorbereiden",
     "delete": "Verwijderen",
@@ -118,7 +121,8 @@
       "Singuliere matrix",
       "Geheugen vol",
       "Overloop",
-      "Ongeldige argumenten"
+      "Ongeldige argumenten",
+      "Onderbroken"
     ]
   },
   "chemistry": {
@@ -248,7 +252,7 @@
     "clock": "Klok",
     "stopwatch": "Stopwatch",
     "running": "Loopt...",
-    "paused": "Gepauzeerd",
+    "paused_reset": "Gepauzeerd  Backspace: Wissen",
     "ready": "Klaar"
   },
   "elements": {
@@ -283,8 +287,7 @@
     "density": "rho (Dichtheid)",
     "electron_affinity": "Eea (Elektronenaffiniteit)",
     "ionisation": "Ei (Ionisatie-energie)",
-    "conditions": "Waarden voor T = 0 °C en P = 1 atm",
-    "conditions_note": "(dichtheid en druk bij kamertemperatuur)."
+    "conditions": "Waarden bij kamertemperatuur en 1 atm"
   },
   "redox": {
     "input_placeholder": "Bijv. MnO4- + Fe2+ -> Mn2+ + Fe3+",
@@ -292,6 +295,7 @@
     "insert": "Stof / element invoegen",
     "clear": "Vergelijking wissen",
     "pairs": "Redoxkoppels (Ox / Red)",
+    "unbalanced": "Zo niet kloppend te maken",
     "half_equations": "Halfreacties",
     "spectators": "Toeschouwerdeeltjes",
     "none": "Geen",
@@ -303,7 +307,7 @@
     "search": "Zoeken (bijv. Cu, IJzer...)",
     "atom_title": "Index & lading",
     "subscript": "Index (atomen)",
-    "electrons": "Elektronen",
+    "charge": "Lading",
     "append_hint": "Plak aan om C3H8, CO2... te vormen",
     "append": "Aan molecuul plakken",
     "insert_equation": "In vergelijking invoegen",
@@ -335,7 +339,7 @@
     "delete_apps_message": "Ook Python-scripts en variabelen.",
     "scroll": "Scrollen",
     "storage_settings": "Instellingen",
-    "storage_external": "Opgeslagen externe apps",
+    "storage_external": "Bestanden van apps",
     "slot_a": "Slot A",
     "slot_b": "Slot B",
     "storage_free": "{free} vrij van {total}",
@@ -343,7 +347,7 @@
     "storage_firmware": "In gebruik door {firmware}",
     "storage_firmware_short": "Firmware",
     "storage_largest": "Grootste app die past",
-    "storage_delete_hint": "Verwijder apps in Home met Backspace.",
+    "storage_delete_hint": "Verwijder apps in Start met Backspace.",
     "delete": "Verwijderen",
     "delete_title": "{name} verwijderen?",
     "delete_message": "Dit kan niet worden hersteld.",
@@ -354,22 +358,20 @@
     "reset_message": "Alleen instellingen; apps blijven.",
     "reset": "Resetten",
     "contributors": "Bijdragers",
+    "roles": [
+      "Hoofdontwikkelaar",
+      "Bijdrager",
+      "Oud-ontwikkelaar"
+    ],
     "radians": "Radialen",
     "degrees": "Graden",
     "gradians": "Gon",
     "angle_unit": "Hoekeenheid",
     "decimal": "Decimaal",
-    "scientific": "Wetenschappelijk",
+    "scientific": "Wetensch.",
     "engineering": "Technisch",
     "result_format": "Resultaatnotatie",
     "precision": "Sign. cijfers",
-    "natural": "Natuurlijk",
-    "linear": "Lineair",
-    "input_format": "Invoernotatie",
-    "real": "Reëel",
-    "cartesian": "Cartesisch",
-    "polar": "Polair",
-    "complex_format": "Complexe vorm",
     "light_theme": "Licht thema",
     "accent": "Accentkleur",
     "accents": ["Blauw", "Violet", "Groen", "Oranje", "Roze"],
@@ -393,7 +395,7 @@
   },
   "units": {
     "input_placeholder": "Bijv. 1m + 1km -> cm",
-    "insert": "Eenheid / voorbeeld invoegen",
+    "insert": "Eenheid invoegen",
     "requested": "Gevraagde omrekening",
     "common": "Gangbare omrekeningen",
     "hint_toolbox": "Eenheden / Voorbeelden",
@@ -435,6 +437,7 @@
       "Molaire concentratie",
       "Dichtheid",
       "Molaire massa",
+      "Stroomsterkte",
       "Afgeleide grootheid"
     ]
   },
@@ -460,6 +463,9 @@
     "unknown": "Onbekende naam: {name}",
     "too_complex": "Te complex",
     "circular": "Circulaire definitie",
+    "undefined": "{name}(x) heeft geen geldige uitdrukking",
+    "window_refused": "Vul getallen in, met min kleiner dan max",
+    "table_refused": "Vul getallen in, en een stap die niet 0 is",
     "hide": "Verbergen",
     "show": "Tonen",
     "clear": "Wissen",
@@ -520,6 +526,8 @@
     "syntax": "Syntaxfout",
     "unknown": "Onbekende naam: {name}",
     "complex": "Te complex",
+    "circular": "Gebruikt zichzelf: kies een recursief type",
+    "range": "Een geheel getal van {from} tot {to}",
     "switch": "Tabbladen",
     "open": "Openen",
     "quit": "Sluiten",
@@ -539,6 +547,7 @@
       "Regressie"
     ],
     "second": "N/Y",
+    "full": "De tabel is vol: 100 rijen",
     "series": "Reeks",
     "invalid": "Ongeldig getal",
     "one_var": [
@@ -571,11 +580,12 @@
     ],
     "errors": [
       "Geen gegevens in deze reeks",
-      "Een frequentie is negatief",
+      "Negatieve N/Y: gelezen als Y, niet als frequentie",
       "Te weinig verschillende punten",
       "Dit model vraagt x > 0",
       "Dit model vraagt y > 0",
-      "Y-waarden nodig: vul kolom N/Y in"
+      "Y-waarden nodig: vul kolom N/Y in",
+      "Te veel klassen: kies een grotere breedte"
     ],
     "model": "Model",
     "models": [
@@ -645,7 +655,8 @@
       "",
       "dubbel",
       "drievoudig",
-      "viervoudig"
+      "viervoudig",
+      "vijfvoudig"
     ],
     "interval": "Zoekinterval",
     "leading_zero": "De hoogste coëfficiënt is 0.",
@@ -653,6 +664,8 @@
     "no_solution": "Geen oplossing.",
     "infinite": "Oneindig veel oplossingen.",
     "no_root": "Geen oplossing in dit interval.",
+    "always": "Elke x in dit interval is een oplossing.",
+    "more": "Alleen de eerste 100 oplossingen staan hier.",
     "bad_interval": "x min moet kleiner zijn dan x max.",
     "empty": "Typ een vergelijking in x.",
     "syntax": "Syntaxfout.",
@@ -739,6 +752,8 @@
     "name_taken": "Er is al een script met deze naam",
     "storage_full": "Niet genoeg opslag om het script te bewaren",
     "script_too_large": "Het script is groter dan 32 KiB",
+    "not_saved": "Niet opgeslagen",
+    "discard": "Weggooien",
     "no_memory": "Niet genoeg geheugen om Python te starten"
   },
   "browser": {

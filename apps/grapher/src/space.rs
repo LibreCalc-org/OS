@@ -144,7 +144,7 @@ impl Entry {
         .filter(|text| {
             !text.contains('.')
                 && *text != number
-                && value_of(text).is_some_and(|check| {
+                && value_of(text, angle).is_some_and(|check| {
                     libm::fabs(check - numeric) <= 1e-6 * libm::fabs(numeric).max(1.0)
                 })
         });

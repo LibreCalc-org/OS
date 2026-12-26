@@ -139,12 +139,29 @@ __attribute__((naked, noinline)) static void call_on_stack(void (*function)(void
 }
 
 static char *stack_top;
+static char *heap_start, *heap_end;
+
+static void print_exception(mp_obj_t exception) {
+    const mp_print_t print = { NULL, print_traceback };
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        mp_obj_print_exception(&print, exception);
+        nlr_pop();
+    } else {
+        mp_printf(&print, "\n%q\n", mp_obj_get_type(exception)->name);
+    }
+}
 
 static void execute(void) {
-    if (!job.repl) { // a script starts with a new turtle and figure, the REPL keeps them
+    if (!job.repl) { // a script starts anew, the REPL goes on after it
+        mp_deinit();
+        gc_init(heap_start, heap_end);
+        mp_init();
+        lc_ion_reset_state();
         lc_turtle_reset_state();
         lc_pyplot_reset_state();
     }
+    MP_STATE_THREAD(mp_pending_exception) = MP_OBJ_NULL; // BACK came too late for the last one
     nlr_buf_t nlr;
     if (nlr_push(&nlr) == 0) {
         qstr file = job.name_length ? qstr_from_strn(job.name, job.name_length) : MP_QSTR__lt_stdin_gt_;
@@ -163,7 +180,7 @@ static void execute(void) {
         job.status = LC_EXIT;
         return;
     }
-    mp_obj_print_exception(&(mp_print_t){NULL, print_traceback}, exception);
+    print_exception(exception);
     job.status = mp_obj_is_subclass_fast(MP_OBJ_FROM_PTR(type), MP_OBJ_FROM_PTR(&mp_type_KeyboardInterrupt))
         ? LC_INTERRUPTED : LC_ERROR;
 }
@@ -181,12 +198,10 @@ void lc_python_init(void *heap, size_t heap_size, char *stack, size_t stack_size
     mp_stack_set_top(stack_top);
     // Leaves room for the C code that runs past the last check.
     mp_stack_set_limit(stack_size - 4 * 1024);
-    gc_init(heap, (char *)heap + heap_size);
+    heap_start = heap;
+    heap_end = heap_start + heap_size;
+    gc_init(heap_start, heap_end);
     call_on_stack(start, stack_top);
-}
-
-void lc_python_deinit(void) {
-    call_on_stack(mp_deinit, stack_top);
 }
 
 // Runs `source`, from the file `name` (or <stdin> when it is empty). A REPL entry is a

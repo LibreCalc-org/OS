@@ -9,52 +9,51 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use librecalc_math::{AngleMode, MathErr};
 
+use crate::cas::run;
+
 pub struct Request {
     pub expression: String,
-    /// Tried in turn while the previous attempt fails or gives no result: for solve(), the
-    /// quadratic formula then `nroots` after `roots`, which only finds rational roots.
-    pub fallbacks: Vec<String>,
+    pub root: Option<String>,
     /// For solve() of a system: the unknowns, in the order of the values in the result.
     pub unknowns: Vec<String>,
     /// solve() gives a list of values, not a vector.
     pub list: bool,
+    pub base_10: bool,
+    /// Contains an inverse function converted to degrees or grads: with a decimal argument, its
+    /// result is one too.
+    pub converted: bool,
 }
 
 pub fn to_eigenmath(input: &str, angle: AngleMode) -> Result<Request, MathErr> {
-    let mut translator = Translator {
-        angle,
-        fallbacks: Vec::new(),
-        unknowns: Vec::new(),
-        list: false,
-        base_10: false,
-        brackets: Vec::new(),
-        depth: 0,
+    let mut translator = Translator::new(angle);
+    let (expression, root) = match translator.equation_call(input)? {
+        Some((expression, unknown)) => (expression, Some(unknown)),
+        None => (translator.expression(input)?, None),
     };
-    let mut expression = translator.expression(input)?;
     if !translator.brackets.is_empty() {
         return Err(MathErr::Syntax);
     }
-    if translator.base_10 && translator.unknowns.is_empty() {
-        // log(1000) / log(10) stays a sum of logarithms of primes without it.
-        expression = format!("simplify({expression})");
-    }
     Ok(Request {
         expression,
-        fallbacks: translator.fallbacks,
+        root,
         unknowns: translator.unknowns,
         list: translator.list,
+        base_10: translator.base_10,
+        converted: translator.converted,
     })
 }
 
-struct Translator {
+struct Translator<'a> {
     angle: AngleMode,
-    fallbacks: Vec<String>,
     unknowns: Vec<String>,
     list: bool,
     base_10: bool,
+    converted: bool,
     /// The `[` still open: true for an index, `A[1]`, false for a vector or matrix, `[1,2]`,
     /// which Eigenmath writes `(1,2)`.
     brackets: Vec<bool>,
+    /// The variables that belong to a call, like the A of deriv(A^2,A): not the stored ones.
+    bound: Vec<&'a str>,
     depth: usize,
 }
 
@@ -116,14 +115,172 @@ fn exponent(text: &str) -> Option<(String, usize)> {
     Some((format!("{sign}{}", &digits[..count]), length))
 }
 
-/// Eigenmath commands and keywords that mean something else in Calcul (or nothing).
-const RESERVED: &[&str] = &[
-    "binding", "break", "clear", "clock", "do", "draw", "eval", "exit", "for", "last", "loop",
-    "nil", "print", "quote", "run", "status", "stop", "test", "trace", "tty",
+const FUNCTIONS: &[&str] = &[
+    "Im",
+    "Re",
+    "abs",
+    "acos",
+    "acosh",
+    "adj",
+    "arccos",
+    "arccosh",
+    "arcsin",
+    "arcsinh",
+    "arctan",
+    "arctanh",
+    "arg",
+    "asin",
+    "asinh",
+    "atan",
+    "atanh",
+    "binomial",
+    "ceil",
+    "ceiling",
+    "comb",
+    "conj",
+    "cos",
+    "cosh",
+    "cross",
+    "d",
+    "defint",
+    "denominator",
+    "deriv",
+    "derivn",
+    "det",
+    "diff",
+    "dim",
+    "dot",
+    "eigenval",
+    "eigenvals",
+    "erf",
+    "erfc",
+    "exp",
+    "expand",
+    "factor",
+    "float",
+    "floor",
+    "frac",
+    "gcd",
+    "hadamard",
+    "im",
+    "imag",
+    "int",
+    "integral",
+    "inv",
+    "lcm",
+    "lgamma",
+    "lim",
+    "ln",
+    "log",
+    "log10",
+    "logb",
+    "mag",
+    "max",
+    "min",
+    "minor",
+    "mod",
+    "nCr",
+    "nPr",
+    "nroots",
+    "numerator",
+    "perm",
+    "polar",
+    "prod",
+    "product",
+    "rationalize",
+    "re",
+    "real",
+    "rect",
+    "root",
+    "roots",
+    "round",
+    "sgn",
+    "sign",
+    "simplify",
+    "sin",
+    "sinh",
+    "solve",
+    "sqrt",
+    "subst",
+    "substitute",
+    "sum",
+    "tan",
+    "tangent",
+    "tangente",
+    "tanh",
+    "taylor",
+    "tgamma",
+    "trace",
+    "transpose",
+    "unit",
+    "zero",
 ];
 
-impl Translator {
-    fn expression(&mut self, source: &str) -> Result<String, MathErr> {
+/// The name at the start of `text`, which starts with a letter, and whether it is called. As in
+/// the numeric engine, letters side by side are a product, unless they are a function's name.
+fn first_name(text: &str) -> (&str, bool) {
+    let letters = text
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(text.len());
+    let length = match &text[..letters] {
+        "log" if text[letters..].starts_with("10(") => letters + 2,
+        _ => letters,
+    };
+    if text[length..].starts_with('(') && FUNCTIONS.contains(&&text[..length]) {
+        return (&text[..length], true);
+    }
+    let constant = ["Ans", "ans", "pi", "PI"]
+        .into_iter()
+        .find(|name| text.starts_with(name));
+    (&text[..constant.map_or(1, str::len)], false)
+}
+
+fn operand_length(text: &str) -> Result<usize, MathErr> {
+    let c = text.chars().next().ok_or(MathErr::Syntax)?;
+    Ok(match c {
+        '0'..='9' | '.' => {
+            let digits = text
+                .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+                .unwrap_or(text.len());
+            digits + exponent(&text[digits..]).map_or(0, |(_, length)| length)
+        }
+        '√' => c.len_utf8() + operand_length(&text[c.len_utf8()..])?,
+        '(' => text.len() - split_call(text)?.1.len(),
+        'π' => c.len_utf8(),
+        _ if c.is_ascii_alphabetic() => match first_name(text) {
+            (name, true) => text.len() - split_call(&text[name.len()..])?.1.len(),
+            (name, false) => name.len(),
+        },
+        _ => return Err(MathErr::Syntax),
+    })
+}
+
+fn variable_index(name: &str, count: usize) -> Option<usize> {
+    Some(match (name, count) {
+        (
+            "deriv" | "diff" | "derivn" | "tangent" | "tangente" | "int" | "integral" | "nroots",
+            _,
+        )
+        | ("subst" | "substitute" | "taylor" | "sum" | "prod" | "product" | "d" | "defint", _) => 1,
+        _ => return None,
+    })
+}
+
+impl<'a> Translator<'a> {
+    fn new(angle: AngleMode) -> Self {
+        Translator {
+            angle,
+            unknowns: Vec::new(),
+            list: false,
+            base_10: false,
+            converted: false,
+            brackets: Vec::new(),
+            bound: Vec::new(),
+            depth: 0,
+        }
+    }
+
+    fn expression(&mut self, source: &'a str) -> Result<String, MathErr> {
         if self.depth >= MAX_DEPTH {
             return Err(MathErr::OutOfMemory);
         }
@@ -133,26 +290,37 @@ impl Translator {
         result
     }
 
-    fn translate(&mut self, source: &str) -> Result<String, MathErr> {
+    fn with_bound(&mut self, variable: &'a str, source: &'a str) -> Result<String, MathErr> {
+        self.bound.push(variable);
+        let result = self.expression(source);
+        self.bound.pop();
+        result
+    }
+
+    fn translate(&mut self, source: &'a str) -> Result<String, MathErr> {
         let mut out = String::new();
         let mut rest = source;
+        let mut indexable = false;
         while let Some(c) = rest.chars().next() {
-            if is_name_start(c) {
-                let length = rest.find(|c| !is_name(c)).unwrap_or(rest.len());
-                let name = &rest[..length];
-                rest = &rest[length..];
-                if rest.starts_with('(') {
+            if c.is_ascii_alphabetic() {
+                let (name, called) = first_name(rest);
+                rest = &rest[name.len()..];
+                if called {
                     let (args, after) = split_call(rest)?;
                     rest = after;
                     out.push_str(&self.call(name, &args)?);
                 } else {
-                    out.push(' ');
-                    out.push_str(self.name(name)?);
-                    out.push(' ');
+                    out.push_str(&format!(" {} ", self.name(name)));
                 }
+                indexable = called || !matches!(name, "e" | "i" | "pi" | "PI");
                 continue;
             }
             rest = &rest[c.len_utf8()..];
+            if c == ' ' {
+                out.push(c);
+                continue;
+            }
+            let after_operand = core::mem::take(&mut indexable);
             match c {
                 '0'..='9' | '.' => {
                     let start = source.len() - rest.len() - 1;
@@ -161,6 +329,9 @@ impl Translator {
                         .unwrap_or(rest.len());
                     rest = &rest[length..];
                     let mantissa = &source[start..source.len() - rest.len()];
+                    if mantissa == "." || mantissa.matches('.').count() > 1 {
+                        return Err(MathErr::Syntax);
+                    }
                     match exponent(rest) {
                         Some((exponent, length)) => {
                             out.push_str(&format!("({mantissa}*10^({exponent}))"));
@@ -169,38 +340,32 @@ impl Translator {
                         None => out.push_str(mantissa),
                     }
                 }
-                '√' if rest.starts_with('(') => out.push_str(" sqrt"),
                 '√' => {
-                    // √2, √x: the operand is the number or name that follows.
-                    let length = rest
-                        .find(|c: char| !is_name(c) && c != '.')
-                        .unwrap_or(rest.len());
-                    if length == 0 {
-                        return Err(MathErr::Syntax);
-                    }
-                    let operand = self.expression(&rest[..length])?;
-                    rest = &rest[length..];
-                    out.push_str(&format!(" sqrt({operand})"));
+                    let (operand, after) = rest.split_at(operand_length(rest)?);
+                    rest = after;
+                    out.push_str(&format!(" sqrt({})", self.expression(operand)?));
+                    indexable = true;
                 }
                 'π' => out.push_str(" pi "),
                 '×' | '·' => out.push('*'),
                 '÷' => out.push('/'),
-                '−' => out.push('-'),
+                '-' | '−' | '+' => sign(&mut out, c != '+'),
                 '²' => out.push_str("^2"),
+                '(' if rest.trim_start().starts_with(')') => return Err(MathErr::Syntax),
                 '[' => {
-                    let index = out
-                        .trim_end()
-                        .ends_with(|c: char| is_name(c) || c == ')' || c == ']');
-                    self.brackets.push(index);
-                    out.push(if index { '[' } else { '(' });
+                    self.brackets.push(after_operand);
+                    out.push(if after_operand { '[' } else { '(' });
                 }
-                ']' => match self.brackets.pop() {
-                    Some(true) => out.push(']'),
-                    Some(false) => out.push(')'),
-                    None => return Err(MathErr::Syntax),
-                },
+                ']' => {
+                    out.push(match self.brackets.pop() {
+                        Some(true) => ']',
+                        Some(false) => ')',
+                        None => return Err(MathErr::Syntax),
+                    });
+                    indexable = true;
+                }
                 // Eigenmath assigns with `=`: only solve() may contain one.
-                '=' | '>' | '<' | '"' | ';' => return Err(MathErr::Syntax),
+                '=' | '>' | '<' | '"' | ';' | '#' | '_' => return Err(MathErr::Syntax),
                 c if c.is_ascii() => out.push(c),
                 _ => return Err(MathErr::Syntax),
             }
@@ -208,27 +373,37 @@ impl Translator {
         Ok(out)
     }
 
-    fn name<'a>(&self, name: &'a str) -> Result<&'a str, MathErr> {
-        Ok(match name {
-            "e" => "exp(1)",
-            "pi" | "PI" => "pi",
-            "ans" | "Ans" => "Ans",
-            _ if RESERVED.contains(&name) => return Err(MathErr::UndefinedSymbol),
-            // Names Eigenmath doesn't define stay symbols: it returns them unevaluated.
-            _ => name,
-        })
+    fn name(&self, name: &str) -> String {
+        match name {
+            "e" => "exp(1)".into(),
+            "pi" | "PI" => "pi".into(),
+            "ans" | "Ans" => "Ans".into(),
+            _ if self.bound.contains(&name) => bound(name),
+            // Names without a value stay symbols: Eigenmath returns them unevaluated.
+            _ => name.into(),
+        }
     }
 
-    fn call(&mut self, name: &str, raw: &[&str]) -> Result<String, MathErr> {
-        match name {
-            "solve" | "roots" => return self.solve(raw),
-            "eigenval" | "eigenvals" => return self.eigenvalues(raw),
-            "nroots" => self.list = true,
-            _ => {}
+    fn call(&mut self, name: &str, raw: &[&'a str]) -> Result<String, MathErr> {
+        if let ("solve" | "roots", 4..) = (name, raw.len()) {
+            return self.system(raw);
         }
+        if let Some((equation, unknown)) = self.equation_of(name, raw)? {
+            let roots = crate::solve::roots(&equation, &unknown)?;
+            return Ok(format!("({})", roots.join(",")));
+        }
+        self.list |= name == "nroots";
+        let variable = variable_index(name, raw.len())
+            .and_then(|index| raw.get(index))
+            .map(|variable| variable.trim())
+            .filter(|variable| is_variable(variable));
         let args = raw
             .iter()
-            .map(|arg| self.expression(arg))
+            .enumerate()
+            .map(|(index, arg)| match variable {
+                Some(variable) if index <= 1 => self.with_bound(variable, arg),
+                _ => self.expression(arg),
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let a = |index: usize| args[index].as_str();
         let per_turn = match self.angle {
@@ -236,6 +411,13 @@ impl Translator {
             AngleMode::Deg => Some(180),
             AngleMode::Grad => Some(200),
         };
+        if per_turn.is_some() {
+            self.converted |= matches!(
+                name,
+                "asin" | "acos" | "atan" | "arcsin" | "arccos" | "arctan" | "arg"
+            );
+        }
+        let whole = |index: usize| -> Option<i64> { run(a(index)).ok()?.parse().ok() };
         let inverse = |function: &str| match per_turn {
             None => format!("{function}({})", a(0)),
             Some(k) => format!("({function}({}) {k} / pi)", a(0)),
@@ -248,6 +430,7 @@ impl Translator {
             ("asin" | "arcsin", 1) => inverse("arcsin"),
             ("acos" | "arccos", 1) => inverse("arccos"),
             ("atan" | "arctan", 1) => inverse("arctan"),
+            ("arg", 1) => inverse("arg"),
             ("asinh" | "arcsinh", 1) => format!("arcsinh({})", a(0)),
             ("acosh" | "arccosh", 1) => format!("arccosh({})", a(0)),
             ("atanh" | "arctanh", 1) => format!("arctanh({})", a(0)),
@@ -264,8 +447,25 @@ impl Translator {
             ("re" | "Re", 1) => format!("real({})", a(0)),
             ("im" | "Im", 1) => format!("imag({})", a(0)),
             ("sign", 1) => format!("sgn({})", a(0)),
-            ("comb", 2) => format!("binomial({},{})", a(0), a(1)),
-            ("perm", 2) => format!("(({0})! / (({0}) - ({1}))!)", a(0), a(1)),
+            ("comb" | "binomial" | "nCr" | "perm" | "nPr", 2) if matches!((whole(0), whole(1)), (Some(n), Some(k)) if n >= 0 && !(0..=n).contains(&k)) => {
+                "0".into()
+            }
+            ("comb" | "nCr", 2) => format!("binomial({},{})", a(0), a(1)),
+            ("perm" | "nPr", 2) => format!("(({0})! / (({0}) - ({1}))!)", a(0), a(1)),
+            // Eigenmath's own mod() takes the sign of the dividend.
+            ("mod", 2) => format!("(({0}) - ({1}) floor(({0}) / ({1})))", a(0), a(1)),
+            ("round", 1) => format!("floor({} + 1/2)", a(0)),
+            ("frac", 1) => format!("(({0}) - floor({0}))", a(0)),
+            ("min", 2) => format!("test(({0}) < ({1}),{0},{1})", a(0), a(1)),
+            ("max", 2) => format!("test(({0}) > ({1}),{0},{1})", a(0), a(1)),
+            ("gcd" | "lcm", 1..) => {
+                let (first, others) = args.split_first().unwrap();
+                others
+                    .iter()
+                    .fold(format!("{name}({first},{first})"), |all, arg| {
+                        format!("{name}({all},{arg})")
+                    })
+            }
             ("deriv" | "diff", 2) => format!("d({},{})", a(0), a(1)),
             ("deriv" | "diff", 3) => format!("eval(d({0},{1}),{1},{2})", a(0), a(1), a(2)),
             ("derivn", 3) => format!("d({},{},{})", a(0), a(1), a(2)),
@@ -276,7 +476,6 @@ impl Translator {
                 a(1),
                 a(2)
             ),
-            // Eigenmath's `*` and `^` act on each element of a matrix: `dot` is the product.
             ("trace", 1) => format!("contract({})", a(0)),
             ("int" | "integral", 2) => format!("integral({},{})", a(0), a(1)),
             ("int" | "integral", 4) => format!("defint({},{},{},{})", a(0), a(1), a(2), a(3)),
@@ -285,67 +484,71 @@ impl Translator {
             // Eigenmath expands products and powers by itself.
             ("expand", 1) => format!("({})", a(0)),
             (
-                "sinh" | "cosh" | "tanh" | "exp" | "sqrt" | "abs" | "arg" | "conj" | "floor"
-                | "simplify" | "rationalize" | "float" | "det" | "inv" | "transpose" | "numerator"
+                "sinh" | "cosh" | "tanh" | "exp" | "sqrt" | "abs" | "conj" | "floor" | "simplify"
+                | "rationalize" | "float" | "det" | "inv" | "transpose" | "numerator"
                 | "denominator" | "erf" | "erfc" | "tgamma" | "lgamma" | "polar" | "rect" | "mag"
                 | "real" | "imag" | "sgn" | "ceiling" | "binomial" | "adj" | "unit",
                 1,
             )
-            | ("mod" | "binomial" | "cross" | "zero", 2)
+            | ("binomial" | "cross" | "zero", 2)
             | ("minor", 3)
             | ("dim", 1..=2)
-            | ("dot", 2..)
+            | ("dot" | "hadamard", 2..)
             | ("d" | "integral" | "nroots", 1..=2)
             | ("taylor", 3..=4)
             | ("defint", 4..) => format!("{name}({})", args.join(",")),
-            _ => return Err(MathErr::UndefinedSymbol),
+            ("lim" | "factor", _) => return Err(MathErr::UndefinedSymbol),
+            _ => return Err(MathErr::InvalidArgCount),
         })
     }
 
-    /// solve(a = b, x): exact rational roots, else numerical ones.
-    fn solve(&mut self, raw: &[&str]) -> Result<String, MathErr> {
-        if raw.len() >= 4 {
-            return self.system(raw);
-        }
-        let (equation, variable) = match raw {
-            [equation] => (*equation, "x"),
-            [equation, variable] => (*equation, variable.trim()),
-            _ => return Err(MathErr::InvalidArgCount),
+    /// For solve(a = b, x), roots(p, x) or eigenval(m): what is 0 at a solution, and the unknown.
+    fn equation_of(
+        &mut self,
+        name: &str,
+        raw: &[&'a str],
+    ) -> Result<Option<(String, String)>, MathErr> {
+        let (equation, unknown) = match (name, raw) {
+            ("eigenval" | "eigenvals", [matrix]) => {
+                let m = self.expression(matrix)?;
+                let polynomial = format!("det(({m}) - lceig unit(dim({m})))");
+                return Ok(Some((polynomial, "lceig".into())));
+            }
+            ("solve" | "roots", [equation]) => (*equation, "x"),
+            ("solve" | "roots", [equation, unknown]) => (*equation, unknown.trim()),
+            ("solve" | "roots" | "eigenval" | "eigenvals", _) => {
+                return Err(MathErr::InvalidArgCount);
+            }
+            _ => return Ok(None),
         };
-        if !is_variable(variable) {
+        if !is_variable(unknown) {
             return Err(MathErr::Syntax);
         }
-        let polynomial = self.equation(equation)?;
-        Ok(self.roots(&polynomial, variable))
+        self.bound.push(unknown);
+        let equation = self.equation(equation);
+        self.bound.pop();
+        Ok(Some((equation?, bound(unknown))))
     }
 
-    fn eigenvalues(&mut self, raw: &[&str]) -> Result<String, MathErr> {
-        let [matrix] = raw else {
-            return Err(MathErr::InvalidArgCount);
+    fn equation_call(&mut self, input: &'a str) -> Result<Option<(String, String)>, MathErr> {
+        let input = input.trim();
+        if !input.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return Ok(None);
+        }
+        let (name, true) = first_name(input) else {
+            return Ok(None);
         };
-        let m = self.expression(matrix)?;
-        Ok(self.roots(&format!("det(({m}) - lceig unit(dim({m})))"), "lceig"))
-    }
-
-    fn roots(&mut self, polynomial: &str, x: &str) -> String {
-        self.list = true;
-        let p = format!("({polynomial})");
-        // The quadratic formula, for irrational and complex roots. `test` gives nil (no output)
-        // when p isn't of degree 2.
-        self.fallbacks.push(format!(
-            "lcsolvea = 1/2 d({p},{x},2)\n\
-             lcsolveb = eval(d({p},{x}),{x},0)\n\
-             lcsolvec = eval({p},{x},0)\n\
-             lcsolved = sqrt(lcsolveb^2 - 4 lcsolvea lcsolvec)\n\
-             test(d({p},{x},3) == 0 and not(lcsolvea == 0), \
-             ((-lcsolveb - lcsolved) / (2 lcsolvea), (-lcsolveb + lcsolved) / (2 lcsolvea)), nil)"
-        ));
-        self.fallbacks.push(format!("nroots({p},{x})"));
-        format!("roots({p},{x})")
+        let (args, rest) = split_call(&input[name.len()..])?;
+        if !rest.trim().is_empty() || args.len() >= 4 {
+            return Ok(None);
+        }
+        let equation = self.equation_of(name, &args)?;
+        self.list |= equation.is_some();
+        Ok(equation)
     }
 
     /// `a = b` as `(a) - (b)`, which is 0 at a solution.
-    fn equation(&mut self, equation: &str) -> Result<String, MathErr> {
+    fn equation(&mut self, equation: &'a str) -> Result<String, MathErr> {
         Ok(match equation.split_once('=') {
             Some((left, right)) => {
                 format!(
@@ -361,7 +564,7 @@ impl Translator {
     /// solve(eq1, ..., eqn, x1, ..., xn): a system of n linear equations, solved exactly with
     /// the inverse of its matrix. Gives nothing when an equation isn't linear, and fails with
     /// "divide by zero" when the system has no single solution.
-    fn system(&mut self, raw: &[&str]) -> Result<String, MathErr> {
+    fn system(&mut self, raw: &[&'a str]) -> Result<String, MathErr> {
         if !raw.len().is_multiple_of(2) {
             return Err(MathErr::InvalidArgCount);
         }
@@ -370,14 +573,19 @@ impl Translator {
         if !unknowns.iter().all(|x| is_variable(x)) {
             return Err(MathErr::Syntax);
         }
+        let outer = self.bound.len();
+        self.bound.extend(&unknowns);
         let equations = equations
             .iter()
             .map(|equation| self.equation(equation))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>();
+        self.bound.truncate(outer);
+        let equations = equations?;
+        self.unknowns = unknowns.iter().map(|x| x.to_string()).collect();
+        let unknowns: Vec<String> = unknowns.iter().map(|x| bound(x)).collect();
         let p = equations.join(",");
         let x = unknowns.join(",");
         let at_zero: String = unknowns.iter().map(|x| format!(",{x},0")).collect();
-        self.unknowns = unknowns.iter().map(|x| x.to_string()).collect();
         Ok(format!(
             "lcsystemp = ({p})\n\
              lcsystema = d(lcsystemp,({x}))\n\
@@ -387,7 +595,41 @@ impl Translator {
 }
 
 fn is_variable(name: &str) -> bool {
-    name.starts_with(is_name_start) && name.chars().all(is_name)
+    matches!(name.as_bytes(), [letter] if letter.is_ascii_alphabetic())
+}
+
+const BOUND: &str = "bound";
+
+/// What a variable that belongs to a call is named in Eigenmath: only capitals can be stored.
+pub fn bound(name: &str) -> String {
+    if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+        format!("{BOUND}{name}")
+    } else {
+        name.into()
+    }
+}
+
+/// Writes a sign. Eigenmath takes one after an operator for an error, and `--` for a comment.
+fn sign(out: &mut String, negative: bool) {
+    let sign = if negative { '-' } else { '+' };
+    let before = out.trim_end().chars().next_back();
+    match before {
+        Some('*' | '/') if negative => {
+            let operator = if before == Some('*') { "*" } else { "/" };
+            out.push_str("(-1)");
+            out.push_str(operator);
+        }
+        Some('*' | '/') => {}
+        Some(previous @ ('+' | '-')) => {
+            out.truncate(out.trim_end().len() - 1);
+            out.push(if (previous == '-') != negative {
+                '-'
+            } else {
+                '+'
+            });
+        }
+        _ => out.push(sign),
+    }
 }
 
 /// A list of values, which solve() gives: `(-1,1)` stays as it is.
@@ -423,7 +665,7 @@ pub fn from_eigenmath_system(text: &str, unknowns: &[String]) -> Result<String, 
 }
 
 /// Splits `a,(b,c),d` at its top-level commas.
-fn split_top_level(text: &str) -> Vec<&str> {
+pub fn split_top_level(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let (mut depth, mut start) = (0, 0);
     for (index, c) in text.char_indices() {
@@ -442,7 +684,7 @@ fn split_top_level(text: &str) -> Vec<&str> {
 }
 
 /// Eigenmath writes vectors and matrices `(1,2)`: the parentheses that hold several values and
-/// don't follow a function name. `arctan(y,1)`, from integrals, is `arctan(y)`.
+/// don't follow a function name.
 fn groups(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -462,9 +704,7 @@ fn groups(text: &str) -> String {
             .collect();
         let function = out.ends_with(is_name);
         rest = &rest[close + 1..];
-        if out.ends_with("arctan") && parts.len() == 2 && parts[1].trim() == "1" {
-            out.push_str(&format!("({})", parts[0]));
-        } else if parts.len() > 1 && !function {
+        if parts.len() > 1 && !function {
             out.push_str(&format!("[{}]", parts.join(",")));
         } else {
             out.push_str(&format!("({})", parts.join(",")));
@@ -476,11 +716,7 @@ fn groups(text: &str) -> String {
 /// Turns Eigenmath's output into Calcul's notation: `2 3^(1/2)` becomes `2√3`, `pi` `π`,
 /// `((1,2),(3,4))` `[[1,2],[3,4]]`...
 pub fn from_eigenmath(text: &str) -> String {
-    let text = groups(text)
-        .replace("exp(1)", "e")
-        .replace("(log(2) + log(5))", "log(10)")
-        .replace("log(2) + log(5)", "log(10)");
-    let text = roots_to_radicals(&text);
+    let text = roots_to_radicals(&log_10(&groups(text).replace("exp(1)", "e")));
     let mut out = String::new();
     let mut rest = text.as_str();
     while let Some(c) = rest.chars().next() {
@@ -503,7 +739,10 @@ pub fn from_eigenmath(text: &str) -> String {
                 "imag" => "Im",
                 "sgn" => "sign",
                 "ceiling" => "ceil",
-                name => name,
+                "integral" => "int",
+                "derivative" => "deriv",
+                "d" if rest[length..].starts_with('(') => "deriv",
+                name => name.strip_prefix(BOUND).unwrap_or(name),
             });
             rest = &rest[length..];
             continue;
@@ -526,6 +765,81 @@ pub fn from_eigenmath(text: &str) -> String {
         }
     }
     out
+}
+
+fn log_10(text: &str) -> String {
+    const SUM: &str = "log(2) + log(5)";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(index) = rest.find(SUM) {
+        let (before, after) = (&rest[..index], &rest[index + SUM.len()..]);
+        out.push_str(before);
+        rest = after;
+        let starts = out.is_empty() || out.ends_with(['(', '[', ',']) || out.ends_with(" + ");
+        let ends = after.is_empty()
+            || after.starts_with([')', ']', ','])
+            || after.starts_with(" + ")
+            || after.starts_with(" - ");
+        if !starts || !ends {
+            out.push_str(SUM);
+            continue;
+        }
+        let call = out
+            .strip_suffix('(')
+            .map(|before| before.ends_with(is_name));
+        if after.starts_with(')') && call == Some(false) {
+            out.pop();
+            rest = &after[1..];
+        }
+        out.push_str("log(10)");
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn arctan_of_quotient(text: &str, eval: &dyn Fn(&str) -> Result<String, MathErr>) -> String {
+    const ARCTAN: &str = "arctan(";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(index) = rest.find(ARCTAN) {
+        let call = index + ARCTAN.len() - 1;
+        out.push_str(&rest[..index]);
+        let Ok((args, after)) = split_call(&rest[call..]) else {
+            break;
+        };
+        let args: Vec<String> = args
+            .iter()
+            .map(|arg| arctan_of_quotient(arg, eval))
+            .collect();
+        rest = after;
+        let [y, x] = args.as_slice() else {
+            out.push_str(&format!("arctan({})", args.join(",")));
+            continue;
+        };
+        let negative = |value: &str| {
+            !has_variables(value)
+                && eval(&format!("float({value})")).is_ok_and(|value| value.starts_with('-'))
+        };
+        let quotient = match x.trim() {
+            "1" => y.clone(),
+            _ => eval(&format!("({y})/({x})")).unwrap_or_else(|_| format!("({y})/({x})")),
+        };
+        out.push_str(&match (negative(x), negative(y)) {
+            (false, _) => format!("arctan({quotient})"),
+            (true, false) => format!("(arctan({quotient}) + pi)"),
+            (true, true) => format!("(arctan({quotient}) - pi)"),
+        });
+    }
+    out.push_str(rest);
+    match out.strip_prefix('(') {
+        Some(inner)
+            if matching_close(&out) == Some(out.len() - 1)
+                && split_top_level(&inner[..inner.len() - 1]).len() == 1 =>
+        {
+            inner[..inner.len() - 1].into()
+        }
+        _ => out,
+    }
 }
 
 /// Marks the trigonometric functions of `in_angle_unit`, which Eigenmath doesn't know.
@@ -569,6 +883,23 @@ pub fn in_angle_unit(text: &str, per_turn: u32) -> Option<String> {
         rest = &rest[c.len_utf8()..];
     }
     found.then_some(out)
+}
+
+pub fn undefined(text: &str) -> bool {
+    text.contains("log(0)")
+        || text.contains("nan")
+        || text.split("(-").skip(1).any(|rest| {
+            rest.trim_start_matches(|c: char| c.is_ascii_digit())
+                .starts_with(")!")
+        })
+}
+
+pub fn has_decimal(text: &str) -> bool {
+    text.contains('.')
+}
+
+pub fn mentions(text: &str, name: &str) -> bool {
+    text.split(|c| !is_name(c)).any(|word| word == name)
 }
 
 /// True if `result` (Calcul's notation) still has free variables, like `2x + 1`: it has no
@@ -663,14 +994,15 @@ fn matching_close(text: &str) -> Option<usize> {
 }
 
 pub enum Point {
-    Finite { eigenmath: String, calcul: String },
+    Finite { eigenmath: String },
     Infinity { negative: bool },
 }
 
 pub struct Limit {
     pub function: String,
-    pub calcul: String, // f as typed, for the numeric engine
-    pub variable: String,
+    pub base_10: bool,
+    pub calcul: String,   // f as typed, for the numeric engine
+    pub variable: String, // the same
     pub point: Point,
 }
 
@@ -702,12 +1034,18 @@ pub fn limit_call(input: &str, angle: AngleMode) -> Result<Option<Limit>, MathEr
     } else {
         Point::Finite {
             eigenmath: to_eigenmath(point, angle)?.expression,
-            calcul: point.to_string(),
         }
     };
+    let function = function.trim();
+    let mut translator = Translator::new(angle);
+    let expression = translator.with_bound(variable, function)?;
+    if !translator.brackets.is_empty() {
+        return Err(MathErr::Syntax);
+    }
     Ok(Some(Limit {
-        function: to_eigenmath(function, angle)?.expression,
-        calcul: function.trim().to_string(),
+        function: expression,
+        base_10: translator.base_10,
+        calcul: function.to_string(),
         variable: variable.to_string(),
         point,
     }))
@@ -715,7 +1053,7 @@ pub fn limit_call(input: &str, angle: AngleMode) -> Result<Option<Limit>, MathEr
 
 /// factor(p) or factor(p, x), at the top level, for a polynomial: `p` in Eigenmath's syntax,
 /// and `x`. None for anything else, factor(n) for an integer too.
-pub fn factor_call(input: &str) -> Result<Option<(String, String)>, MathErr> {
+pub fn factor_call(input: &str, angle: AngleMode) -> Result<Option<(String, String)>, MathErr> {
     let input = input.trim();
     let Some(call) = input.strip_prefix("factor") else {
         return Ok(None);
@@ -735,8 +1073,8 @@ pub fn factor_call(input: &str) -> Result<Option<(String, String)>, MathErr> {
     if !is_variable(x) {
         return Err(MathErr::Syntax);
     }
-    let polynomial = to_eigenmath(args[0], AngleMode::Rad)?;
-    Ok(Some((polynomial.expression, x.to_string())))
+    let polynomial = Translator::new(angle).with_bound(x, args[0])?;
+    Ok(Some((polynomial, bound(x))))
 }
 
 /// factor(n) for an integer n below 10^12, which this Eigenmath version can't do: `2^3·3^2·5`.
@@ -805,7 +1143,7 @@ mod tests {
         assert_eq!(translate("1.5E-3"), "(1.5*10^(-3))");
         assert_eq!(translate("2E−3+1"), "(2*10^(-3))+1");
         assert_eq!(translate("2E"), "2 E ");
-        assert_eq!(translate("x2E3"), " x2E3 ");
+        assert_eq!(translate("x2E3"), " x (2*10^(3))");
     }
 
     #[test]

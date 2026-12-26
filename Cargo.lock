@@ -753,6 +753,7 @@ dependencies = [
  "librecalc-abi",
  "librecalc-math",
  "librecalc-numeric",
+ "n0120-hardware",
 ]
 
 [[package]]
@@ -787,6 +788,7 @@ dependencies = [
  "graphite-ui",
  "librecalc-abi",
  "librecalc-i18n",
+ "librecalc-usb",
  "n0120-hardware",
 ]
 
@@ -847,6 +849,7 @@ dependencies = [
  "librecalc-abi",
  "librecalc-i18n",
  "librecalc-numeric",
+ "librecalc-usb",
  "n0120-hardware",
 ]
 
@@ -925,10 +928,18 @@ name = "librecalc-units"
 version = "1.0.1"
 dependencies = [
  "graphite-ui",
+ "libm",
  "librecalc-abi",
  "librecalc-i18n",
  "librecalc-numeric",
  "n0120-hardware",
+]
+
+[[package]]
+name = "librecalc-usb"
+version = "1.0.1"
+dependencies = [
+ "librecalc-abi",
 ]
 
 [[package]]

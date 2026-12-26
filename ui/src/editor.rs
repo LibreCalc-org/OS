@@ -172,10 +172,51 @@ fn at<'a>(mut row: &'a mut Row, path: &[(usize, usize)]) -> &'a mut Row {
 
 /// Where the operand that ends `row[..pos]` starts: it stops at operators and commas.
 fn operand_start(row: &[Item], pos: usize) -> usize {
-    row[..pos]
-        .iter()
-        .rposition(|item| matches!(item, Item::Char(c) if "+-*×·=,;:<>[".contains(*c)))
-        .map_or(0, |index| index + 1)
+    let char_at = |index: usize| match row.get(index) {
+        Some(Item::Char(c)) => *c,
+        _ => ' ',
+    };
+    let mut closed = 0;
+    for index in (0..pos).rev() {
+        match char_at(index) {
+            ']' => closed += 1,
+            '[' if closed > 0 => closed -= 1,
+            // The sign of an exponent: 1ᴇ-5.
+            '+' | '-'
+                if char_at(index.wrapping_sub(1)) == 'ᴇ'
+                    || char_at(index.wrapping_sub(1)) == 'E'
+                        && char_at(index.wrapping_sub(2)).is_ascii_digit() => {}
+            c if closed == 0 && "+-*×·=,;:<>[".contains(c) => return index + 1,
+            _ => {}
+        }
+    }
+    0
+}
+
+fn whole(row: &[Item], offset: usize, range: Range<usize>) -> Range<usize> {
+    let mut out = range.clone();
+    let mut start = offset;
+    for (index, item) in row.iter().enumerate() {
+        let end = start + item_len(row, index);
+        if let Item::Node(kind, boxes) = item
+            && range.start < end
+            && start < range.end
+        {
+            let wrap = *kind == Kind::Fraction && next_wraps(row, index);
+            let (open, between, _) = syntax(*kind, wrap);
+            let mut inner = start + open.chars().count();
+            for slot in boxes {
+                let length = written_len(slot);
+                if inner <= range.start && range.end <= inner + length {
+                    return whole(slot, inner, range);
+                }
+                inner += length + between.chars().count();
+            }
+            out = out.start.min(start)..out.end.max(end);
+        }
+        start = end;
+    }
+    out
 }
 
 impl Editor {
@@ -191,15 +232,15 @@ impl Editor {
             }
         } else if let Some(text) = ui.take_paste() {
             self.paste(&text);
-        } else if ui.take(Key::Left) {
+        } else if !self.leaves(ui, false, shift) && ui.take(Key::Left) {
             self.step_horizontal(false, shift);
-        } else if ui.take(Key::Right) {
+        } else if !self.leaves(ui, true, shift) && ui.take(Key::Right) {
             self.step_horizontal(true, shift);
         } else if ui.pressed(Key::Up) && self.step_vertical(true, shift) {
             ui.take(Key::Up);
         } else if ui.pressed(Key::Down) && self.step_vertical(false, shift) {
             ui.take(Key::Down);
-        } else if !ui.held(Key::AlphaOn) && !ui.held(Key::AlphaLock) && ui.take(Key::Backspace) {
+        } else if !ui.held(Key::AlphaOn) && ui.take(Key::Backspace) {
             if !self.delete_selection() {
                 if shift {
                     *self = Self::default();
@@ -213,6 +254,16 @@ impl Editor {
         true
     }
 
+    fn leaves(&self, ui: &Ui, right: bool, shift: bool) -> bool {
+        let end = if right { self.root.len() } else { 0 };
+        self.path.is_empty()
+            && self.pos == end
+            && self.anchor.is_none()
+            && !shift
+            && ui.repeats() == 0
+            && ui.has_beside(right)
+    }
+
     fn offset(&self) -> usize {
         offset_at(&self.root, &self.path, self.pos)
     }
@@ -221,7 +272,7 @@ impl Editor {
     pub fn selection(&self) -> Option<Range<usize>> {
         let anchor = self.anchor?;
         let cursor = self.offset();
-        (anchor != cursor).then_some(anchor.min(cursor)..anchor.max(cursor))
+        (anchor != cursor).then(|| whole(&self.root, 0, anchor.min(cursor)..anchor.max(cursor)))
     }
 
     pub fn selected_text(&self) -> Option<String> {
@@ -352,13 +403,18 @@ impl Editor {
         self.enter(pos, slot, false);
     }
 
+    fn fits(&self, text: &str) -> bool {
+        let selected = self.selected_text().map_or(0, |text| text.len());
+        self.text().len() - selected + text.len() <= 160
+    }
+
     /// Types `text` at the cursor, unless the expression would get longer than 160 characters.
     #[shared("librecalc_editor_type_str", Editor)]
     pub fn type_str(&mut self, text: &str) {
-        self.delete_selection();
-        if self.text().len() + text.len() > 160 {
+        if !self.fits(text) {
             return;
         }
+        self.delete_selection();
         if text == "root(" {
             self.node(Kind::Root, 0);
             return;
@@ -410,8 +466,7 @@ impl Editor {
 
     #[shared("librecalc_editor_paste", Editor)]
     pub fn paste(&mut self, text: &str) {
-        self.delete_selection();
-        if self.text().len() + text.len() > 160 {
+        if !self.fits(text) {
             return;
         }
         let parens = text.chars().scan(0usize, |open, c| {
@@ -429,6 +484,7 @@ impl Editor {
         if self.path.len() + depth(&items) > MAX_DEPTH {
             return;
         }
+        self.delete_selection();
         let (pos, count) = (self.pos, items.len());
         at(&mut self.root, &self.path).splice(pos..pos, items);
         self.pos += count;
@@ -605,7 +661,7 @@ pub fn parse(text: &str) -> Row {
                     ));
                 }
                 Item::Char('^') => out.push(Item::Node(Kind::Power, vec![atom(&mut items)])),
-                Item::Char('√') => out.push(Item::Node(Kind::Sqrt, vec![atom(&mut items)])),
+                Item::Char('√') => out.push(Item::Node(Kind::Sqrt, vec![radicand(&mut items)])),
                 Item::Node(Kind::Paren(_), mut boxes) => {
                     let name = ["sqrt", "abs", "root"].into_iter().find(|name| {
                         let start = out.len().wrapping_sub(name.len());
@@ -649,6 +705,13 @@ pub fn parse(text: &str) -> Row {
     row
 }
 
+fn radicand(items: &mut Peekable<impl Iterator<Item = Item>>) -> Row {
+    match items.next_if(|item| matches!(item, Item::Node(Kind::Paren(_), _))) {
+        Some(Item::Node(_, mut boxes)) => boxes.remove(0),
+        _ => atom(items),
+    }
+}
+
 /// The operand after `/`, `^` or `√`: `-`, then a number, a name with its arguments, a box or
 /// `(...)`, with its exponents and `!`.
 fn atom(items: &mut Peekable<impl Iterator<Item = Item>>) -> Row {
@@ -657,8 +720,19 @@ fn atom(items: &mut Peekable<impl Iterator<Item = Item>>) -> Row {
         out.extend(items.next());
     }
     match items.next() {
-        Some(Item::Node(Kind::Paren(_), mut boxes)) if out.is_empty() => out = boxes.remove(0),
-        Some(Item::Char('√')) => out.push(Item::Node(Kind::Sqrt, vec![atom(items)])),
+        Some(Item::Node(Kind::Paren(_), mut boxes)) if out.is_empty() => {
+            let raised = matches!(items.peek(), Some(Item::Char('^' | '!')));
+            let simple = |row: &Row| {
+                row.iter()
+                    .all(|item| matches!(item, Item::Char(c) if c.is_alphanumeric() || *c == '.'))
+            };
+            if raised && !simple(&boxes[0]) {
+                out.push(Item::Node(Kind::Paren(true), boxes));
+            } else {
+                out = boxes.remove(0);
+            }
+        }
+        Some(Item::Char('√')) => out.push(Item::Node(Kind::Sqrt, vec![radicand(items)])),
         Some(Item::Char(c)) if c.is_alphanumeric() || c == '.' => {
             let digits = c.is_ascii_digit() || c == '.';
             out.push(Item::Char(c));
@@ -817,17 +891,32 @@ impl Laid {
 
     /// A one pixel line, as a staircase.
     fn line(&mut self, (x0, y0): (i16, i16), (x1, y1): (i16, i16), color: u16) {
-        let (x0, y0, x1, y1) = (i32::from(x0), i32::from(y0), i32::from(x1), i32::from(y1));
-        let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+        let (left, top) = (x0.min(x1), y0.min(y1));
+        let (width, height) = ((x1 - x0).abs() + 1, (y1 - y0).abs() + 1);
+        let steps = width.max(height) - 1;
+        let mut runs = vec![(i16::MAX, i16::MIN); width as usize];
         for step in 0..=steps {
-            self.fill(
-                (x0 + (x1 - x0) * step / steps) as i16,
-                (y0 + (y1 - y0) * step / steps) as i16,
-                1,
-                1,
-                color,
-            );
+            let at = |from: i16, to: i16| {
+                from + (i32::from(to - from) * i32::from(step) / i32::from(steps.max(1))) as i16
+            };
+            let run = &mut runs[(at(x0, x1) - left) as usize];
+            let y = at(y0, y1) - top;
+            *run = (run.0.min(y), run.1.max(y));
         }
+        self.push(
+            Rect {
+                x: left,
+                y: top,
+                width,
+                height,
+            },
+            color,
+            Shape::Columns {
+                runs,
+                width: 1,
+                alpha: 255,
+            },
+        );
     }
 
     fn text(&mut self, c: char, x: i16, font: Font, color: u16) -> i16 {
@@ -862,6 +951,7 @@ fn lay(
     };
     let here = cursor.and_then(|(path, pos)| path.is_empty().then_some(pos));
     let mut beside = line / 2;
+    let mut raised = 0;
     let mut text_offset = base_offset;
     let mut runs: Vec<(i16, i16)> = Vec::new();
     let mut run: Option<(i16, i16)> = None;
@@ -910,6 +1000,13 @@ fn lay(
                 // Room around operators, but not after a sign at the start.
                 let pad = i16::from(index > 0 && "+−×·=<>≈≤≥≠".contains(shown)) * 3;
                 (part.above, part.below) = (line / 2, line - line / 2);
+                // 2^3! is 2^(3!).
+                let font = if *c == '!' && matches!(previous, Some(Item::Node(Kind::Power, _))) {
+                    y = raised;
+                    Font::Small
+                } else {
+                    font
+                };
                 if shown != '\0' {
                     part.width = part.text(shown, pad, font, style.text) + 2 * pad;
                 }
@@ -1040,9 +1137,8 @@ fn lay(
             }
         }
         text_offset = item_end;
-        if !matches!(item, Item::Node(Kind::Power, _)) {
-            beside = part.above;
-        }
+        raised = y;
+        beside = part.above - y;
         let x = laid.width;
         laid.width += part.width;
         laid.stops.push(laid.width);
@@ -1122,6 +1218,43 @@ mod tests {
         assert_eq!(round_trip("2)+3"), "2+3");
         assert_eq!(round_trip("(1+2))*4"), "(1+2)*4");
         assert_eq!(round_trip("(1+2)*4"), "(1+2)*4");
+    }
+
+    #[test]
+    fn parse_keeps_what_the_text_means() {
+        for text in [
+            "(1)/((x+1)^(2))",
+            "(1)/((x+1)!)",
+            "√(x+1)^(2)",
+            "√(4)!",
+            "(1)/(√(x+1)^(2))",
+            "(1.6ᴇ-19)/(2)",
+            "([1,2])/(3)",
+            "3+(A[1])/(2)",
+        ] {
+            assert_eq!(round_trip(text), text);
+        }
+        assert_eq!(round_trip("1.6ᴇ-19/2"), "(1.6ᴇ-19)/(2)");
+        assert_eq!(round_trip("[1,2]/3"), "([1,2])/(3)");
+        assert_eq!(round_trip("3+A[1]/2"), "3+(A[1])/(2)");
+    }
+
+    #[test]
+    fn a_selection_takes_whole_structures() {
+        let mut editor = Editor::from("1/2");
+        editor.home(false);
+        editor.step_horizontal(true, true);
+        assert!(editor.delete_selection());
+        assert_eq!(editor.text(), "");
+    }
+
+    #[test]
+    fn a_refused_paste_changes_nothing() {
+        let mut editor = Editor::from(&"1".repeat(81));
+        editor.step_horizontal(false, true);
+        editor.paste(&"2".repeat(100));
+        assert_eq!(editor.text().len(), 81);
+        assert!(editor.selection().is_some());
     }
 
     #[test]

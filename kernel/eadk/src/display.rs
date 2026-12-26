@@ -42,6 +42,28 @@ impl EadkRect {
         }
     }
 
+    fn rows(self, mut row: impl FnMut(Rect, core::ops::Range<usize>)) {
+        let width = i32::from(self.width).min(WIDTH - i32::from(self.x));
+        let height = i32::from(self.height).min(HEIGHT - i32::from(self.y));
+        for y in 0..height.max(0) {
+            if width > 0 {
+                let start = y as usize * usize::from(self.width);
+                let area = Rect {
+                    x: self.x as i16,
+                    y: self.y as i16 + y as i16,
+                    width: width as i16,
+                    height: 1,
+                };
+                row(area, start..start + width as usize);
+            }
+        }
+    }
+
+    fn on_screen(self) -> bool {
+        i32::from(self.x) + i32::from(self.width) <= WIDTH
+            && i32::from(self.y) + i32::from(self.height) <= HEIGHT
+    }
+
     fn pixels(self) -> usize {
         usize::from(self.width) * usize::from(self.height)
     }
@@ -51,7 +73,13 @@ impl EadkRect {
 extern "C" fn eadk_display_push_rect(rect: EadkRect, pixels: *const u16) {
     if !pixels.is_null() {
         let pixels = unsafe { core::slice::from_raw_parts(pixels, rect.pixels()) };
-        let _ = librecalc_abi::display_push_rect(rect.rect(), pixels);
+        if rect.on_screen() {
+            let _ = librecalc_abi::display_push_rect(rect.rect(), pixels);
+        } else {
+            rect.rows(|row, range| {
+                let _ = librecalc_abi::display_push_rect(row, &pixels[range]);
+            });
+        }
     }
 }
 
@@ -77,7 +105,13 @@ extern "C" fn eadk_display_push_rect_uniform(rect: EadkRect, color: u16) {
 extern "C" fn eadk_display_pull_rect(rect: EadkRect, pixels: *mut u16) {
     if !pixels.is_null() {
         let pixels = unsafe { core::slice::from_raw_parts_mut(pixels, rect.pixels()) };
-        let _ = librecalc_abi::display_pull_rect(rect.rect(), pixels);
+        if rect.on_screen() {
+            let _ = librecalc_abi::display_pull_rect(rect.rect(), pixels);
+        } else {
+            rect.rows(|row, range| {
+                let _ = librecalc_abi::display_pull_rect(row, &mut pixels[range]);
+            });
+        }
     }
 }
 

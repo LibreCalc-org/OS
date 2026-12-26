@@ -7,6 +7,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
+use librecalc_numeric::{Float, parse_float};
 use n0120_hardware::keyboard::Key;
 
 unsafe extern "C" {
@@ -123,6 +124,10 @@ unsafe extern "C" fn lc_python_write(text: *const u8, length: usize, kind: i32) 
         &String::from_utf8_lossy(unsafe { bytes(text, length) }),
         kind,
     );
+    show_output();
+}
+
+fn show_output() {
     if RUNNING.with(|running| *running) && !canvas::active() {
         console::draw_live_throttled();
     }
@@ -130,6 +135,8 @@ unsafe extern "C" fn lc_python_write(text: *const u8, length: usize, kind: i32) 
 
 #[unsafe(no_mangle)]
 extern "C" fn lc_python_back_pressed() -> i32 {
+    show_output();
+    let _ = librecalc_abi::stay_awake();
     let back = 1 << Key::Back as u8;
     if keys_now() & back == 0 {
         return 0;
@@ -150,12 +157,14 @@ extern "C" fn lc_python_uptime_us() -> u64 {
 
 #[unsafe(no_mangle)]
 extern "C" fn lc_python_sleep_us(microseconds: u32) {
+    show_output();
     let _ = librecalc_abi::sleep_us(microseconds);
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn lc_ion_keydown(key: i32) -> i32 {
-    i32::from(keys_now() >> key & 1 != 0)
+extern "C" fn lc_python_keys() -> u64 {
+    show_output();
+    keys_now()
 }
 
 fn script_name(name: *const u8, length: usize) -> String {
@@ -199,6 +208,7 @@ unsafe extern "C" fn lc_python_input(text: *mut *const u8, length: *mut usize) -
 }
 
 fn read_line() -> Option<String> {
+    canvas::stop();
     let mut line = Editor::default();
     let (mut keys, mut repeat) = (keys_now(), (0, 0));
     loop {
@@ -249,6 +259,25 @@ unsafe extern "C" fn lc_kd_draw_string(
 ) {
     let text = String::from_utf8_lossy(unsafe { bytes(text, length) });
     canvas::draw_string(&text, x, y, color, background);
+}
+
+/// The shortest decimal digits that give back `value`, which is finite and positive: the first
+/// one is the units of `* 10^exponent`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lc_python_shortest(value: f64, digits: *mut i32, exponent: *mut i32) -> u64 {
+    let text = format!("{:e}", Float(value));
+    let (mantissa, power) = text.split_once('e').unwrap_or((&text, "0"));
+    let mantissa = mantissa.replace('.', "");
+    unsafe {
+        digits.write(mantissa.len() as i32);
+        exponent.write(power.parse().unwrap_or(0));
+    }
+    mantissa.parse().unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn lc_python_decimal(mantissa: u64, exponent: i32) -> f64 {
+    parse_float(&format!("{mantissa}e{exponent}")).unwrap_or(0.0)
 }
 
 // The maths functions compiler_builtins lacks.

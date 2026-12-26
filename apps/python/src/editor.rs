@@ -12,6 +12,7 @@ use n0120_hardware::Rect;
 const MARGIN: i16 = 6;
 const TOP: i16 = 4;
 const INDENT: &str = "    ";
+pub const BLANK: [char; 2] = [' ', '\t'];
 /// Brackets and quotes with what closes them: typing one adds the other.
 const PAIRS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('\'', '\'')];
 const CONTROL: [&str; 21] = [
@@ -112,6 +113,8 @@ impl Default for Editor {
 
 impl Editor {
     pub fn new(source: &str) -> Self {
+        // MicroPython ends a line at any of these.
+        let source = source.replace("\r\n", "\n").replace('\r', "\n");
         let lines = source.split('\n').map(String::from).collect();
         Self {
             lines,
@@ -176,14 +179,14 @@ impl Editor {
     pub fn newline(&mut self) {
         let column = self.column;
         let before = &self.lines[self.row][..column];
-        let mut indent: String = before.chars().take_while(|&c| c == ' ').collect();
+        let mut indent: String = before.chars().take_while(|&c| BLANK.contains(&c)).collect();
         if before.trim_end().ends_with(':') {
             indent.push_str(INDENT);
         }
         let rest = self.line().split_off(column);
         self.row += 1;
         self.column = indent.len();
-        indent.push_str(rest.trim_start_matches(' '));
+        indent.push_str(rest.trim_start_matches(BLANK));
         self.lines.insert(self.row, indent);
     }
 
@@ -298,47 +301,39 @@ impl Editor {
             .max((column + 1).saturating_sub(columns));
 
         let modules = modules(self.lines.iter().map(String::as_str));
+        let visible = self.top..(self.top + self.rows).min(self.lines.len());
         let mut open = (0, None);
-        let tokens: Vec<Vec<Token>> = self
-            .lines
-            .iter()
-            .map(|line| tokens(line, &modules, &mut open))
-            .collect();
-        let chars: Vec<Vec<char>> = self
-            .lines
-            .iter()
-            .map(|line| line.chars().collect())
-            .collect();
-        let brackets: Vec<(usize, usize)> = (0..tokens.len())
-            .flat_map(|row| (0..tokens[row].len()).map(move |column| (row, column)))
-            .filter(|&(row, column)| BRACKETS.contains(&tokens[row][column]))
-            .collect();
-        let opening = |(row, column): (usize, usize)| "([{".contains(chars[row][column]);
-        // The bracket before the cursor, else the one after it, and its partner.
-        let pair = [column.wrapping_sub(1), column]
-            .into_iter()
-            .find_map(|at| {
-                brackets
-                    .iter()
-                    .position(|&bracket| bracket == (self.row, at))
-            })
-            .and_then(|start| {
-                let forward = opening(brackets[start]);
-                let order: Vec<usize> = match forward {
-                    true => (start..brackets.len()).collect(),
-                    false => (0..=start).rev().collect(),
+        // Long scripts don't fit in memory with the tokens of every line.
+        let mut shown: Vec<(Vec<char>, Vec<Token>)> = Vec::with_capacity(visible.len());
+        let sides = [column.wrapping_sub(1), column].map(|at| (self.row, at));
+        let mut pairs = [None; 2];
+        let mut unclosed: Vec<(u16, u16)> = Vec::new();
+        for (row, line) in self.lines.iter().enumerate() {
+            let chars: Vec<char> = line.chars().collect();
+            let tokens = tokens(line, &modules, &mut open);
+            for (at, _) in (tokens.iter().enumerate()).filter(|(_, token)| BRACKETS.contains(token))
+            {
+                let here = (row, at);
+                let ends = if "([{".contains(chars[at]) {
+                    unclosed.push((row as u16, at as u16));
+                    [here; 2]
+                } else {
+                    let start = unclosed
+                        .pop()
+                        .map_or(here, |(row, at)| (row.into(), at.into()));
+                    [start, here]
                 };
-                let mut depth = 0;
-                let end = order.into_iter().find(|&index| {
-                    depth += if opening(brackets[index]) == forward {
-                        1
-                    } else {
-                        -1
-                    };
-                    depth == 0
-                })?;
-                Some([brackets[start], brackets[end]])
-            });
+                for (side, pair) in sides.iter().zip(&mut pairs) {
+                    if ends.contains(side) {
+                        *pair = Some(ends);
+                    }
+                }
+            }
+            if visible.contains(&row) {
+                shown.push((chars, tokens));
+            }
+        }
+        let pair = pairs[0].or(pairs[1]).filter(|[start, end]| start != end);
 
         let theme = style.theme;
         let clip = Rect {
@@ -347,7 +342,6 @@ impl Editor {
             width: WIDTH,
             height,
         };
-        let visible = self.top..(self.top + self.rows).min(self.lines.len());
         let y = |row: usize| TOP + (row - self.top) as i16 * line;
         let x = |column: usize| code + (column as i16 - self.left as i16) * width;
         let band = Rect {
@@ -408,16 +402,16 @@ impl Editor {
             width: WIDTH - code,
             ..clip
         };
-        for row in visible {
-            let length = chars[row].len();
-            let shown = self.left.min(length)..(self.left + columns + 1).min(length);
-            let colors: Vec<u16> = tokens[row][shown.clone()]
+        for (row, (chars, tokens)) in visible.zip(&shown) {
+            let length = chars.len();
+            let part = self.left.min(length)..(self.left + columns + 1).min(length);
+            let colors: Vec<u16> = tokens[part.clone()]
                 .iter()
                 .map(|&token| color(token, style))
                 .collect();
             let at = (code, y(row));
             console::text(
-                &chars[row][shown],
+                &chars[part],
                 &colors,
                 at,
                 style.font,

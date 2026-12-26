@@ -11,10 +11,15 @@ extern struct atom **binding;
 extern struct atom **usrfunc;
 extern char *strbuf;
 extern jmp_buf jmpbuf;
+extern int tos;
+extern char *outbuf;
+extern int outbuf_length;
 void run(char *buf);
+void gc(void);
 
 // From Rust.
 size_t port_format_g(double value, char *out, size_t size);
+int port_interrupted(void);
 
 // ---- string.h (memset, memcpy and strlen come from Rust's compiler_builtins) ----
 
@@ -229,12 +234,12 @@ __attribute__((naked)) void longjmp(jmp_buf env, int value)
 
 // ---- LibreCalc glue ----
 
-enum { PORT_OK, PORT_ERROR, PORT_OUT_OF_MEMORY, PORT_TOO_LONG };
+enum { PORT_OK, PORT_ERROR, PORT_OUT_OF_MEMORY, PORT_TOO_LONG, PORT_INTERRUPTED };
 
 static char *output;
 static size_t output_size, output_length;
 static int status;
-static char *stack_limit;
+static char *stack_limit, *stack_top;
 static char *pending;
 
 // Results are printed one per line, errors in RED (2) as "Stop: <message>".
@@ -268,11 +273,31 @@ char *readfile(char *filename)
 void exit(int code)
 {
 	if (code) {
-		status = PORT_OUT_OF_MEMORY;
+		status = code == 1 ? PORT_OUT_OF_MEMORY : PORT_INTERRUPTED;
 		output_length = 0;
 		output[0] = 0;
 	}
 	longjmp(jmpbuf, 1);
+}
+
+static int work_done;
+
+// Stops the evaluation when BACK or HOME is pressed. `work` keeps this rare enough to be cheap.
+void port_poll(int work)
+{
+	work_done += work;
+	if (work_done < 256)
+		return;
+	work_done = 0;
+	if (port_interrupted())
+		exit(2);
+}
+
+void port_untag_c_stack(void)
+{
+	jmp_buf registers;
+	setjmp(registers);
+	port_untag_stack((uintptr_t *) registers, (uintptr_t *) stack_top);
 }
 
 int port_stack_low(void)
@@ -280,9 +305,101 @@ int port_stack_low(void)
 	return (char *) __builtin_frame_address(0) < stack_limit;
 }
 
+int port_ready;
+
+// All bignums, newest first, linked through the unused word that malloc (libc.rs) leaves in front
+// of each block. Its lowest bit marks those gc() found in use.
+static uintptr_t bignums;
+int port_bignum_bytes;
+
+static uintptr_t *next_bignum(uintptr_t bignum)
+{
+	return (uintptr_t *) bignum - 1;
+}
+
+void *port_bignum(size_t size)
+{
+	port_poll(1 + size / 64);
+	void *p = malloc(size);
+	if (p == NULL)
+		exit(1);
+	*next_bignum((uintptr_t) p) = bignums;
+	bignums = (uintptr_t) p;
+	port_bignum_bytes += size;
+	return p;
+}
+
+void port_bignum_free(void *p)
+{
+	uintptr_t *link = &bignums;
+	while (*link != (uintptr_t) p)
+		link = next_bignum(*link);
+	*link = *next_bignum(*link);
+	free(p);
+}
+
+void port_bignum_keep(void *p)
+{
+	*next_bignum((uintptr_t) p) |= 1;
+}
+
+int port_bignum_sweep(void)
+{
+	int count = 0;
+	uintptr_t *link = &bignums;
+	while (*link) {
+		uintptr_t p = *link, next = *next_bignum(p);
+		if (next & 1) {
+			*next_bignum(p) = next & ~(uintptr_t) 1;
+			link = next_bignum(p);
+			count++;
+		} else {
+			*link = next;
+			free((void *) p);
+		}
+	}
+	port_bignum_bytes = 0;
+	return count;
+}
+
+struct port_buffer port_digits;
+
+void port_buffer(struct port_buffer *buffer, int size)
+{
+	if (size <= buffer->size)
+		return;
+	free(buffer->data);
+	buffer->size = 0;
+	buffer->data = malloc(size);
+	if (buffer->data == NULL)
+		exit(1);
+	buffer->size = size;
+}
+
+// The number of elements in `a` rows of `b`. More than this never fit in an app's memory.
+int port_times(int a, int b)
+{
+	if ((long long) a * b > 100000)
+		exit(1);
+	return a * b;
+}
+
 static void run_pending(void)
 {
 	run(pending);
+	// The app needs the memory to show the result.
+	tos = 0;
+	gc();
+	if (outbuf_length > 4000) {
+		free(outbuf);
+		outbuf = NULL;
+		outbuf_length = 0;
+	}
+	if (port_digits.size > 4000) {
+		free(port_digits.data);
+		port_digits.data = NULL;
+		port_digits.size = 0;
+	}
 }
 
 // Calls `function` with the stack pointer at `top`.
@@ -333,13 +450,17 @@ int eigenmath_eval(char *input, char *out, size_t out_size, char *stack_base, si
 
 	stack_limit = stack_base + 6 * 1024; // room for whatever runs past eval's check
 	char *top = (char *) ((uintptr_t) (stack_base + stack_size) & ~(uintptr_t) 7);
+	stack_top = top;
 
 	// One-line output instead of the 2D layout.
 	pending = "tty = 1";
 	call_on_stack(run_pending, top);
 	output_length = 0;
 	out[0] = 0;
-	status = PORT_OK;
+	if (status != PORT_OK) {
+		*out_length = 0;
+		return status;
+	}
 
 	pending = input;
 	call_on_stack(run_pending, top);

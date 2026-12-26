@@ -12,9 +12,9 @@ const FONTS: [(&str, &str, f32); 8] = [
     ("Code", "JetBrainsMono-Medium", 13.0),
     ("CodeSmall", "JetBrainsMono-Medium", 11.0),
 ];
-const EXTRA: &str = "ΔΩπ∂∅∏∑−√∞∫≈≠≤≥←→↑↓▶ᴇ"; //for math to properly work
+const EXTRA: &str = "ΔΩπ∂∅∏∑−√∞∫≈≠≤≥←→↑↓▶ᴇ⁰⁴⁵⁶⁷⁸⁹⁻—"; //for math and chemistry to properly work
 const ICON_SIZES: [f32; 3] = [16.0, 20.0, 24.0];
-const ICONS: [(&str, char); 29] = [
+const ICONS: [(&str, char); 44] = [
     ("BatteryFull", '\u{e055}'),
     ("Calculator", '\u{e1bc}'),
     ("ChevronRight", '\u{e06f}'),
@@ -44,6 +44,21 @@ const ICONS: [(&str, char); 29] = [
     ("ArrowRight", '\u{e049}'),
     ("RotateCw", '\u{e149}'),
     ("Server", '\u{e153}'),
+    ("TriangleAlert", '\u{e193}'),
+    ("Eraser", '\u{e28f}'),
+    ("Image", '\u{e0f6}'),
+    ("Monitor", '\u{e11d}'),
+    ("Cpu", '\u{e0a9}'),
+    ("HardDrive", '\u{e0ed}'),
+    ("Info", '\u{e0f9}'),
+    ("TriangleRight", '\u{e4ed}'),
+    ("Hash", '\u{e0ef}'),
+    ("DecimalsArrowRight", '\u{e65d}'),
+    ("Type", '\u{e198}'),
+    ("Languages", '\u{e0fe}'),
+    ("Timer", '\u{e1e0}'),
+    ("Users", '\u{e1a4}'),
+    ("File", '\u{e0c0}'),
 ];
 
 fn rasterize(path: &str, size: f32, characters: impl Iterator<Item = char>) -> String {
@@ -64,7 +79,18 @@ fn rasterize(path: &str, size: f32, characters: impl Iterator<Item = char>) -> S
             .unwrap();
             continue;
         }
-        let (metrics, coverage) = font.rasterize(character, size);
+        let drawn = match character {
+            // The fonts have no small capital.
+            'ᴇ' => 'E',
+            // JetBrains Mono has no superscript minus, and its macron looks the same.
+            '⁻' if !font.has_glyph(character) => '¯',
+            _ => character,
+        };
+        assert!(
+            font.has_glyph(drawn) || drawn == '\u{ad}',
+            "{path} has no {drawn:?}"
+        );
+        let (metrics, coverage) = font.rasterize(drawn, size);
         let top = line.ascent.round() as i32 - metrics.ymin - metrics.height as i32;
         write!(
             glyphs,

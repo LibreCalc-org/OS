@@ -160,11 +160,8 @@ fn main() -> u32 {
                     }
 
                     ui.divider();
-                    ui.column().padding(4, 4).show(|ui| {
+                    ui.column().focusable().padding(4, 4).show(|ui| {
                         ui.text(s.t("elements.conditions"))
-                            .color(NEUTRAL_400)
-                            .font(Font::Small);
-                        ui.text(s.t("elements.conditions_note"))
                             .color(NEUTRAL_400)
                             .font(Font::Small);
                     });
@@ -192,7 +189,7 @@ fn main() -> u32 {
             let mut header = String::new();
             let _ = write!(
                 header,
-                "Z={} {} ({}) - {} g/mol",
+                "{} {} ({}) - {}",
                 el.z,
                 s.list("chemistry.element_names")[usize::from(el.z) - 1],
                 el.symbol,

@@ -84,12 +84,25 @@ const DIMENSIONS: &[(Dim, &[&str])] = &[
     ),
     (Dim([-3, 1, 0, 0, 0, 0]), &["g.L-1", "g.cm-3", "kg.m-3"]),
     (Dim([0, 1, 0, 0, 0, -1]), &["g.mol-1", "kg.mol-1"]),
+    (Dim::I, &[]),
 ];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Quantity {
     pub val: f64, // Valeur en unites SI de base
     pub dim: Dim,
+    /// The size of the numbers it was made from: a sum far below it is rounding.
+    scale: f64,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Plain,
+    /// 25 degC
+    Temperature,
+    /// 30 degC - 20 degC
+    Difference,
 }
 
 #[derive(Clone, Debug)]
@@ -249,17 +262,20 @@ pub fn parse_unit_expr(raw: &str) -> Result<(f64, f64, Dim), &'static str> {
     let bytes = s.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'.' || bytes[i] == b'*') {
+        let factor = i;
+        while i < bytes.len() && bytes[i] == b' ' {
             i += 1;
         }
-        if i >= bytes.len() {
-            break;
-        }
-        // m/s/s and J/kg.K: everything after the first `/` divides.
-        if bytes[i] == b'/' {
-            in_denom = true;
+        if i < bytes.len() && matches!(bytes[i], b'.' | b'*' | b'/') {
+            // m/s/s and J/kg.K: everything after the first `/` divides.
+            in_denom |= bytes[i] == b'/';
             i += 1;
-            continue;
+            while i < bytes.len() && bytes[i] == b' ' {
+                i += 1;
+            }
+        }
+        if factor > 0 && factor == i {
+            return Err(Lang::current().t("units.invalid_unit"));
         }
 
         let start = i;
@@ -277,16 +293,18 @@ pub fn parse_unit_expr(raw: &str) -> Result<(f64, f64, Dim), &'static str> {
         }
 
         // Exposant eventuel : ^-1, -1, 2, 3...
-        if i < bytes.len() && bytes[i] == b'^' {
+        let caret = i < bytes.len() && bytes[i] == b'^';
+        if caret {
             i += 1;
         }
         let mut exp_sign = 1i8;
         if i < bytes.len() && bytes[i] == b'-' {
             exp_sign = -1;
             i += 1;
-        } else if i < bytes.len() && bytes[i] == b'+' {
+        } else if caret && i < bytes.len() && bytes[i] == b'+' {
             i += 1;
         }
+        let signed = caret || exp_sign < 0;
         let mut exp_mag = 0i8;
         let mut has_digits = false;
         while i < bytes.len() && bytes[i].is_ascii_digit() {
@@ -295,6 +313,9 @@ pub fn parse_unit_expr(raw: &str) -> Result<(f64, f64, Dim), &'static str> {
                 .saturating_add((bytes[i] - b'0') as i8);
             has_digits = true;
             i += 1;
+        }
+        if signed && !has_digits {
+            return Err(Lang::current().t("units.invalid_unit"));
         }
         let mut exp = if has_digits { exp_sign * exp_mag } else { 1 };
         if in_denom {
@@ -307,9 +328,18 @@ pub fn parse_unit_expr(raw: &str) -> Result<(f64, f64, Dim), &'static str> {
         } else {
             total_dim = total_dim.div(dim.pow(-exp));
         }
+        in_range(total_dim)?;
     }
 
     Ok((total_factor, 0.0, total_dim))
+}
+
+/// The sums saturate, so a dimension at the limit has overflowed.
+fn in_range(dim: Dim) -> Result<Dim, &'static str> {
+    if dim.0.iter().any(|exponent| exponent.unsigned_abs() >= 127) {
+        return Err(Lang::current().t("units.invalid_unit"));
+    }
+    Ok(dim)
 }
 
 fn powi_f64(base: f64, exp: i8) -> f64 {
@@ -320,6 +350,8 @@ fn powi_f64(base: f64, exp: i8) -> f64 {
     }
     if exp < 0 { 1.0 / res } else { res }
 }
+
+const MAX_DEPTH: u8 = 32;
 
 // --- Lexer & Parseur d'expressions arithmetiques avec unites ---
 
@@ -394,9 +426,21 @@ fn tokenize(expr: &str) -> Result<Vec<Tok>, &'static str> {
                         let prev = b[i - 1];
                         let digits = b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
                         let after = &b[i + 1 + digits..];
-                        let quantity = after.first().is_some_and(u8::is_ascii_alphabetic)
+                        let unit = after.trim_ascii_start();
+                        let quantity = unit.first().is_some_and(u8::is_ascii_alphabetic)
                             || after.len() > 1 && after[0] == b'.' && after[1].is_ascii_digit();
-                        if (prev.is_ascii_alphabetic() || prev == b'^') && digits > 0 && !quantity {
+                        let exponent =
+                            prev == b'^' || ch == b'-' && prev.is_ascii_alphabetic() && !quantity;
+                        // 10m-2*3m is a subtraction or a power, and only spaces can tell.
+                        if exponent
+                            && digits > 0
+                            && prev != b'^'
+                            && matches!(after.first(), Some(b'*' | b'/'))
+                            && !b[start..i].contains(&b'.')
+                        {
+                            return Err(Lang::current().t("units.unexpected"));
+                        }
+                        if exponent && digits > 0 {
                             i += 1;
                         } else {
                             break;
@@ -430,6 +474,7 @@ fn tokenize(expr: &str) -> Result<Vec<Tok>, &'static str> {
 struct Parser<'a> {
     toks: &'a [Tok],
     pos: usize,
+    depth: u8,
 }
 
 impl Parser<'_> {
@@ -450,11 +495,25 @@ impl Parser<'_> {
                     "units.incompatible_add"
                 }));
             }
+            left.kind = match (left.kind, subtract, right.kind) {
+                (Kind::Temperature, false, Kind::Temperature)
+                | (Kind::Difference, true, Kind::Temperature) => {
+                    return Err(Lang::current().t("units.temperature"));
+                }
+                (_, true, Kind::Temperature) => Kind::Difference,
+                (Kind::Temperature, ..) | (.., Kind::Temperature) => Kind::Temperature,
+                (Kind::Difference, ..) | (.., Kind::Difference) => Kind::Difference,
+                _ => Kind::Plain,
+            };
+            left.scale = left.scale.max(right.scale);
             left.val = if subtract {
                 left.val - right.val
             } else {
                 left.val + right.val
             };
+            if libm::fabs(left.val) < left.scale * 1e-14 {
+                left.val = 0.0;
+            }
         }
         Ok(left)
     }
@@ -465,20 +524,30 @@ impl Parser<'_> {
             let divide = matches!(tok, Tok::Slash);
             self.pos += 1;
             let right = self.parse_unary()?;
+            if left.kind == Kind::Temperature || right.kind == Kind::Temperature {
+                return Err(Lang::current().t("units.temperature"));
+            }
             if divide && right.val == 0.0 {
                 return Err(Lang::current().t("units.division_by_zero"));
             }
+            let val = if divide {
+                left.val / right.val
+            } else {
+                left.val * right.val
+            };
             left = Quantity {
-                val: if divide {
-                    left.val / right.val
+                val,
+                scale: libm::fabs(val),
+                kind: if left.kind == right.kind {
+                    left.kind
                 } else {
-                    left.val * right.val
+                    Kind::Difference
                 },
-                dim: if divide {
+                dim: in_range(if divide {
                     left.dim.div(right.dim)
                 } else {
                     left.dim.mul(right.dim)
-                },
+                })?,
             };
         }
         Ok(left)
@@ -502,6 +571,8 @@ impl Parser<'_> {
                     Quantity {
                         val: sign * n,
                         dim: Dim::NONE,
+                        scale: n,
+                        kind: Kind::Plain,
                     },
                     true,
                 )
@@ -510,16 +581,26 @@ impl Parser<'_> {
                 Quantity {
                     val: sign,
                     dim: Dim::NONE,
+                    scale: 1.0,
+                    kind: Kind::Plain,
                 },
                 true,
             ),
             Some(Tok::LParen) => {
                 self.pos += 1;
+                self.depth += 1;
+                if self.depth > MAX_DEPTH {
+                    return Err(Lang::current().t("units.invalid_expression"));
+                }
                 let mut inner = self.parse_expr()?;
+                self.depth -= 1;
                 if !matches!(self.peek(), Some(Tok::RParen)) {
                     return Err(Lang::current().t("units.unclosed"));
                 }
                 self.pos += 1;
+                if inner.kind == Kind::Temperature && sign < 0.0 {
+                    return Err(Lang::current().t("units.temperature"));
+                }
                 inner.val *= sign;
                 (inner, false)
             }
@@ -528,15 +609,15 @@ impl Parser<'_> {
         if let Some(Tok::Unit(unit)) = self.toks.get(self.pos) {
             self.pos += 1;
             let (factor, offset, dim) = parse_unit_expr(unit)?;
-            if !affine && offset != 0.0 {
+            if offset != 0.0 && !affine || quantity.kind == Kind::Temperature {
                 return Err(Lang::current().t("units.temperature"));
             }
-            quantity.val = if offset != 0.0 {
-                quantity.val * factor + offset
-            } else {
-                quantity.val * factor
-            };
-            quantity.dim = quantity.dim.mul(dim);
+            quantity.val = quantity.val * factor + offset;
+            quantity.scale = libm::fabs(quantity.scale * factor) + offset;
+            if offset != 0.0 {
+                quantity.kind = Kind::Temperature;
+            }
+            quantity.dim = in_range(quantity.dim.mul(dim))?;
         }
         Ok(quantity)
     }
@@ -548,11 +629,21 @@ pub fn evaluate(input: &str) -> Result<EvalOutput, &'static str> {
         return Err(Lang::current().t("units.empty"));
     }
 
+    let trimmed = trimmed.replace('\u{1d07}', "e");
+    let trimmed = trimmed.as_str();
     let (expr_part, target_part) = trimmed
         .split_once("->")
-        // The last one: `3 in in cm` converts inches.
-        .or_else(|| trimmed.rsplit_once(" in "))
-        .or_else(|| trimmed.rsplit_once(" en "))
+        // The last one: `3 in in cm` converts inches, `1 in + 1 in` adds them.
+        .or_else(|| {
+            [" in ", " en "]
+                .iter()
+                .filter_map(|word| trimmed.rsplit_once(word))
+                .find(|(_, target)| {
+                    target
+                        .trim_start()
+                        .starts_with(|c: char| c.is_ascii_alphabetic())
+                })
+        })
         .map_or((trimmed, None), |(expr, target)| {
             (expr, Some(target.trim()))
         });
@@ -564,10 +655,15 @@ pub fn evaluate(input: &str) -> Result<EvalOutput, &'static str> {
     let mut parser = Parser {
         toks: &toks,
         pos: 0,
+        depth: 0,
     };
     let qty = parser.parse_expr()?;
     if parser.pos < toks.len() {
         return Err(Lang::current().t("units.unexpected"));
+    }
+
+    if !qty.val.is_finite() {
+        return Err(Lang::current().t("units.invalid_number"));
     }
 
     let explicit_target = target_part
@@ -577,11 +673,10 @@ pub fn evaluate(input: &str) -> Result<EvalOutput, &'static str> {
             if dim != qty.dim {
                 return Err(Lang::current().t("units.incompatible_target"));
             }
-            let converted = if offset != 0.0 {
-                (qty.val - offset) / factor
-            } else {
-                qty.val / factor
-            };
+            let converted = convert(qty, factor, offset);
+            if !converted.is_finite() {
+                return Err(Lang::current().t("units.invalid_number"));
+            }
             Ok(ConversionItem {
                 unit_label: String::from(target),
                 formatted_val: format_f64(converted),
@@ -600,6 +695,21 @@ pub fn evaluate(input: &str) -> Result<EvalOutput, &'static str> {
     })
 }
 
+/// 32 degF is 0 degC, not the 5e-14 that the offsets leave.
+fn convert(qty: Quantity, factor: f64, offset: f64) -> f64 {
+    let offset = if qty.kind == Kind::Difference {
+        0.0
+    } else {
+        offset
+    };
+    let difference = qty.val - offset;
+    if offset != 0.0 && libm::fabs(difference) < qty.scale.max(offset) * 1e-14 {
+        0.0
+    } else {
+        difference / factor
+    }
+}
+
 fn build_suggestions(qty: Quantity) -> Vec<ConversionItem> {
     let candidates: &[&str] = DIMENSIONS
         .iter()
@@ -609,11 +719,7 @@ fn build_suggestions(qty: Quantity) -> Vec<ConversionItem> {
     let mut out = Vec::new();
     for &u in candidates {
         if let Ok((fac, off, _)) = parse_unit_expr(u) {
-            let v = if off != 0.0 {
-                (qty.val - off) / fac
-            } else {
-                qty.val / fac
-            };
+            let v = convert(qty, fac, off);
             out.push(ConversionItem {
                 unit_label: String::from(u),
                 formatted_val: format_f64(v),
@@ -623,7 +729,7 @@ fn build_suggestions(qty: Quantity) -> Vec<ConversionItem> {
     out
 }
 
-/// Formatage propre sans dependance std (jusqu'a 6 chiffres significatifs ou notation scientifique)
+/// Formatage propre sans dependance std (9 chiffres significatifs ou notation scientifique)
 pub fn format_f64(x: f64) -> String {
     if x.is_nan() {
         return String::from("NaN");
@@ -638,42 +744,33 @@ pub fn format_f64(x: f64) -> String {
     let sign = if x < 0.0 { "-" } else { "" };
     let mut v = x.abs();
 
-    // Notation scientifique pour tres grands ou tres petits nombres
-    if v >= 1e7 || v < 1e-4 {
-        let mut exp: i32 = 0;
-        while v >= 10.0 {
-            v /= 10.0;
-            exp += 1;
-        }
-        while v < 1.0 {
-            v *= 10.0;
-            exp -= 1;
-        }
-        let mut scaled = (v * 10000.0 + 0.5) as u64;
-        // 9.99995 rounds to 10.0000: 1e8, not 10e7.
-        if scaled >= 100_000 {
-            scaled /= 10;
-            exp += 1;
-        }
-        let int_part = scaled / 10000;
-        let frac_part = scaled % 10000;
-        let frac_str = trim_zeros(frac_part, 4);
-        if frac_str.is_empty() {
-            return format!("{}{}e{}", sign, int_part, exp);
-        } else {
-            return format!("{}{}.{}e{}", sign, int_part, frac_str, exp);
-        }
+    let mut exp: i32 = 0;
+    while v >= 10.0 {
+        v /= 10.0;
+        exp += 1;
     }
-
-    // Format decimal standard avec nettoyage des zeros inutiles
-    let scaled = (v * 1_000_000.0 + 0.5) as u64;
-    let int_part = scaled / 1_000_000;
-    let frac_part = scaled % 1_000_000;
-    let frac_str = trim_zeros(frac_part, 6);
-    if frac_str.is_empty() {
-        format!("{}{}", sign, int_part)
+    while v < 1.0 {
+        v *= 10.0;
+        exp -= 1;
+    }
+    let mut scaled = (v * 100_000_000.0 + 0.5) as u64;
+    // 9.9999999996 rounds to 10: 1e8, not 10e7.
+    if scaled >= 1_000_000_000 {
+        scaled /= 10;
+        exp += 1;
+    }
+    let (point, suffix) = if (-4..7).contains(&exp) {
+        (exp, String::new())
     } else {
-        format!("{}{}.{}", sign, int_part, frac_str)
+        (0, format!("e{exp}"))
+    };
+    let width = (8 - point) as usize;
+    let unit = 10u64.pow(width as u32);
+    let (whole, fraction) = (scaled / unit, trim_zeros(scaled % unit, width));
+    if fraction.is_empty() {
+        format!("{sign}{whole}{suffix}")
+    } else {
+        format!("{sign}{whole}.{fraction}{suffix}")
     }
 }
 
@@ -684,4 +781,119 @@ fn trim_zeros(val: u64, width: usize) -> String {
     let mut buf = format!("{val:0width$}");
     buf.truncate(buf.trim_end_matches('0').len());
     buf
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn show(input: &str) -> String {
+        match evaluate(input) {
+            Err(_) => String::from("error"),
+            Ok(out) => match out.explicit_target {
+                Some(target) => format!("{} {}", target.formatted_val, target.unit_label),
+                None => format!("{} {}", out.si_value, out.si_unit),
+            },
+        }
+    }
+
+    fn check(cases: &[(&str, &str)]) {
+        for (input, expected) in cases {
+            assert_eq!(show(input), *expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn temperatures_and_differences() {
+        check(&[
+            ("32 degF -> degC", "0 degC"),
+            ("25 degC -> K", "298.15 K"),
+            ("300 K -> degC", "26.85 degC"),
+            ("-5 degC", "268.15 K"),
+            ("30 degC - 20 degC", "10 K"),
+            ("30 degC - 20 degC -> degC", "10 degC"),
+            ("30 degC - 20 degC -> degF", "18 degF"),
+            ("2 * (30 degC - 20 degC) -> degC", "20 degC"),
+            ("4 J/K * (30 degC - 20 degC)", "40 m^2.kg.s^-2"),
+            ("20 degC + 5 K -> degC", "25 degC"),
+            ("5 K + 20 degC -> degC", "25 degC"),
+            ("25 degC + 10 degC", "error"),
+            ("2 * 20 degC", "error"),
+            ("25 degC/2", "error"),
+            ("-(5 degC)", "error"),
+        ]);
+    }
+
+    #[test]
+    fn signs_after_a_unit() {
+        check(&[
+            ("5m-3m", "2 m"),
+            ("5m-3 m", "2 m"),
+            ("5m+3 m", "8 m"),
+            ("2h-45 min", "4500 s"),
+            ("1h+30min", "5400 s"),
+            ("100 km/h-5 m/s -> m/s", "22.7777778 m/s"),
+            ("5m+3", "error"),
+            ("10m-2*3m", "error"),
+            ("10m - 2*3m", "4 m"),
+            ("5 m-2", "5 m^-2"),
+            ("5 m^-2*3 m", "15 m^-1"),
+            ("1.8 mol.L-1 * 500 mL", "0.9 mol"),
+            ("1.8 mol.L-1*500 mL", "0.9 mol"),
+            ("1.8 mol.L-1 -> mmol.mL-1", "1.8 mmol.mL-1"),
+        ]);
+    }
+
+    #[test]
+    fn inches_and_the_word_in() {
+        check(&[
+            ("5 in + 2 ft", "0.7366 m"),
+            ("5 in + 2 ft -> cm", "73.66 cm"),
+            ("3 in * 4 in", "0.00774192 m^2"),
+            ("3 in in cm", "7.62 cm"),
+            ("5 km in m", "5000 m"),
+            ("5 km en m", "5000 m"),
+        ]);
+    }
+
+    #[test]
+    fn malformed_units_and_numbers() {
+        check(&[
+            ("1 m^", "error"),
+            ("1 m2m", "error"),
+            ("1 m->m/", "error"),
+            ("1 m->m**", "error"),
+            ("1 m^200", "error"),
+            ("1 m^100*1 m^100", "error"),
+            ("1e309 m", "error"),
+            ("1e308 m->pm", "error"),
+            ("1 m^2", "1 m^2"),
+            ("10 m/s2", "10 m.s^-2"),
+            ("1 N.m -> N m", "1 N m"),
+            ("8 J/kg.K", "8 m^2.s^-2.K^-1"),
+        ]);
+        check(&[(&"(".repeat(500), "error")]);
+        assert_eq!(
+            show(&format!("{}1m{}", "(".repeat(30), ")".repeat(30))),
+            "1 m"
+        );
+    }
+
+    #[test]
+    fn digits() {
+        check(&[
+            ("5\u{1d07}3 m", "5000 m"),
+            ("15 Pa -> atm", "0.00014803849 atm"),
+            ("1 ft -> km", "0.0003048 km"),
+            ("12345678 m", "1.2345678e7 m"),
+            ("1 mi", "1609.344 m"),
+            ("0.1 m + 0.2 m - 0.3 m", "0 m"),
+            ("9.9999999996 m", "10 m"),
+            ("1 A", "1 A"),
+        ]);
+        assert_ne!(
+            evaluate("1 A").unwrap().dim_name,
+            evaluate("1 kg.m").unwrap().dim_name
+        );
+    }
 }

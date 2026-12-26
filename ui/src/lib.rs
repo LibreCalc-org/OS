@@ -11,7 +11,7 @@ pub mod shared;
 mod ui;
 mod widgets;
 pub use ui::{ACCENTS, Accent, Align, DARK, Response, Theme, Ui, next_keys, run};
-pub use widgets::{Change, Tabs};
+pub use widgets::{Change, Tabs, external_apps, fit, wrap};
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 pub const fn app_icon(icon: Icon, color: u16) -> u32 {
@@ -292,6 +292,7 @@ fn glyph(font: &FontData, character: char) -> &Glyph {
     );
     font.glyphs
         .get(index)
+        .filter(|_| index < 0xE0 || EXTRA.contains(character))
         .unwrap_or(&font.glyphs['?' as usize - font.first as usize])
 }
 

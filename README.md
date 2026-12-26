@@ -48,7 +48,7 @@ while keeping the external firmware.
 
 The bootloader's DFU menu entry writes only external flash (`0x90000000`), so use it for
 `build/librecalc-firmware.dfu`. To write internal flash, hold 6 while resetting the calculator:
-the LED turns blue and the STM32 ROM DFU bootloader starts. Flash
+the STM32 ROM DFU bootloader starts and turns the LED red. Flash
 `build/librecalc-bootloader.dfu` from there.
 
 ## External apps (NWA)

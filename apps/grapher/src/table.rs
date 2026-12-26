@@ -3,7 +3,7 @@
 use crate::functions::{Functions, NAMES, number};
 use alloc::{format, string::String, vec::Vec};
 use graphite_plot::CURVES;
-use graphite_ui::{Align, Font, Ui, text_size};
+use graphite_ui::{Align, Font, Ui, color::RED_500, text_size};
 use librecalc_i18n::Lang;
 use librecalc_numeric::format as show;
 use n0120_hardware::keyboard::Key;
@@ -25,12 +25,16 @@ pub struct Table {
     settings: bool,
 }
 
-fn fit(value: f64) -> String {
-    (1..=7)
+fn fit(value: f64, digits: i32) -> String {
+    (1..=digits.clamp(7, 14) as usize)
         .rev()
         .map(|digits| show(value, digits))
         .find(|text| text_size(text, Font::Small).width <= ROOM)
         .unwrap_or_else(|| show(value, 1))
+}
+
+fn power(value: f64) -> i32 {
+    libm::floor(libm::log10(libm::fabs(value))) as i32
 }
 
 impl Table {
@@ -49,15 +53,16 @@ impl Table {
         table
     }
 
-    fn apply(&mut self) {
-        if let Some(start) = number(&self.start_text).or(self.start_text.is_empty().then_some(0.0))
-        {
-            self.start = start;
-        }
+    fn typed(&self) -> (Option<f64>, Option<f64>) {
+        let start = number(&self.start_text).or(self.start_text.is_empty().then_some(0.0));
         let step = number(&self.step_text).or(self.step_text.is_empty().then_some(1.0));
-        if let Some(step) = step.filter(|&step| step != 0.0) {
-            self.step = step;
-        }
+        (start, step.filter(|&step| step != 0.0))
+    }
+
+    fn apply(&mut self) {
+        let (start, step) = self.typed();
+        self.start = start.unwrap_or(self.start);
+        self.step = step.unwrap_or(self.step);
         (self.first, self.row) = (0, 0);
     }
 
@@ -147,6 +152,12 @@ impl Table {
             });
         for row in 0..ROWS {
             let x = self.start + (self.first + row as i64) as f64 * self.step;
+            let x = if libm::fabs(x) < 1e-9 * libm::fabs(self.step) {
+                0.0
+            } else {
+                x
+            };
+            let digits = power(x).saturating_sub(power(self.step)).saturating_add(3);
             let background = if inside && row == self.row {
                 theme.track
             } else {
@@ -156,9 +167,14 @@ impl Table {
                 .height(ROW_HEIGHT)
                 .background(background)
                 .show(|ui| {
-                    cell(ui, &fit(x), theme.secondary, Font::SmallStrong);
+                    cell(ui, &fit(x, digits), theme.secondary, Font::SmallStrong);
                     for &index in &shown {
-                        cell(ui, &fit(functions.eval(index, x)), theme.text, Font::Small);
+                        cell(
+                            ui,
+                            &fit(functions.eval(index, x), 0),
+                            theme.text,
+                            Font::Small,
+                        );
                     }
                 });
         }
@@ -173,7 +189,8 @@ impl Table {
         let (surface, track, secondary) = (ui.theme.surface, ui.theme.track, ui.theme.secondary);
         let start_label = format!("{}=", s.t("grapher.start"));
         let step_label = format!("{}=", s.t("grapher.step"));
-        let (mut start, mut step, mut close) = (None, None, false);
+        let (mut start, mut step, mut back, mut confirm) = (None, None, false, false);
+        let usable = matches!(self.typed(), (Some(_), Some(_)));
         let (start_text, step_text) = (&self.start_text, &self.step_text);
         ui.overlay(Align::End)
             .background(surface)
@@ -189,10 +206,13 @@ impl Table {
                     .on_change(|text| start = Some(text));
                 ui.math_field(&step_label, "1", step_text)
                     .on_change(|text| step = Some(text));
-                close = ui.take(Key::Back)
-                    || ui.take(Key::OK)
-                    || ui.take(Key::EXE)
-                    || ui.take(Key::Toolbox);
+                if !usable {
+                    ui.text(s.t("grapher.table_refused"))
+                        .font(Font::Small)
+                        .color(RED_500);
+                }
+                back = ui.take(Key::Back);
+                confirm = ui.take(Key::OK) || ui.take(Key::EXE) || ui.take(Key::Toolbox);
             });
         ui.theme.surface = surface;
         let edited = start.is_some() || step.is_some();
@@ -206,6 +226,10 @@ impl Table {
             self.apply();
             *changed = true;
         }
-        self.settings = !close;
+        if back && !matches!(self.typed(), (Some(_), Some(_))) {
+            (self.start_text, self.step_text) = (show(self.start, 14), show(self.step, 14));
+            *changed = true;
+        }
+        self.settings = !back && !(confirm && usable);
     }
 }
