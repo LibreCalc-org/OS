@@ -201,7 +201,7 @@ fn paused_parent(processes: &Processes, id: u32) -> Option<u32> {
     (slot.state == State::Paused).then_some(parent)
 }
 
-pub fn exit(owner: u32, mut result: Result<u32, Error>) -> usize {
+pub fn save_files(owner: u32, forced: bool) -> Result<(), Error> {
     let files = cortex_m::interrupt::free(|cs| {
         let processes = PROCESSES.borrow(cs).borrow();
         owner
@@ -209,10 +209,16 @@ pub fn exit(owner: u32, mut result: Result<u32, Error>) -> usize {
             .and_then(|slot| processes[slot as usize])
             .map_or(0, |p| p.files)
     });
-    if files != 0 {
-        let saved = crate::epsilon_storage::save(files, result.is_err());
-        result = result.and_then(|code| saved.map(|()| code));
+    match files {
+        0 => Ok(()),
+        files => crate::epsilon_storage::save(files, forced),
     }
+}
+
+pub fn exit(owner: u32, result: Result<u32, Error>) -> usize {
+    let saved = save_files(owner, result.is_err());
+    let result = result.and_then(|code| saved.map(|()| code));
+    crate::power::app_closed();
     crate::led::set(0);
     cortex_m::interrupt::free(|cs| {
         let processes = &mut *PROCESSES.borrow(cs).borrow_mut();
@@ -401,6 +407,9 @@ unsafe extern "C" fn tick_entry() {
 }
 
 extern "C" fn tick() -> usize {
+    // An app that doesn't wait for keys never gets to the check there.
+    crate::power::check_battery();
+    crate::power::close_in_time(current().map_or(0, |(id, _)| id));
     match crate::keyboard::force_close_pressed() {
         true => current().map_or(0, |(id, _)| exit(id, Err(Error::EINTR))),
         false => 0,

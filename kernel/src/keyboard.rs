@@ -69,6 +69,10 @@ fn with_screen<R>(change: impl FnOnce(&mut Screen) -> R) -> R {
     cortex_m::interrupt::free(|cs| change(SCREEN.borrow(cs).borrow_mut().as_mut().unwrap()))
 }
 
+pub fn light_up() {
+    with_screen(|screen| screen.backlight.set_level(screen.level));
+}
+
 pub fn stay_awake() {
     with_screen(|screen| screen.awake = micros());
 }
@@ -254,6 +258,7 @@ fn wait(
             raw = 0;
         }
         dark = with_screen(|screen| screen.shown == Shown::Dark);
+        raw |= crate::power::leave(owner);
         let keys = update_keys(raw, owner, next);
         if keys != previous || next.is_some() || micros() >= end {
             break keys;

@@ -8,15 +8,18 @@ use embedded_graphics::{
     prelude::{DrawTarget, Point, RgbColor, Size},
     primitives::Rectangle,
 };
-use n0120_hardware::{Console, Display, micros};
+use n0120_hardware::{Console, Display, Key, micros};
 
 const CRITICAL_VOLTS: f32 = 3.5;
 /// The voltage dips under load: it has to stay low for this many checks, a second apart.
 const LOW_CHECKS: u8 = 10;
 const CHECK_EVERY: u64 = 1_000_000;
+const CLOSE_WITHIN: u64 = 5_000_000;
 
 /// (when to check next, how many checks in a row found it low)
 static CHECK: Mutex<Cell<(u64, u8)>> = Mutex::new(Cell::new((0, 0)));
+
+static CLOSING: Mutex<Cell<Option<u64>>> = Mutex::new(Cell::new(None));
 
 const ANIMATION_FRAME: u64 = 20_000;
 const ANIMATION_PLUG: u64 = 400_000;
@@ -191,12 +194,41 @@ pub fn check_battery() {
         && n0120_hardware::battery_voltage().is_ok_and(|volts| volts < CRITICAL_VOLTS);
     let low = if empty { low + 1 } else { 0 };
     cortex_m::interrupt::free(|cs| CHECK.borrow(cs).set((now + CHECK_EVERY, low)));
-    if low >= LOW_CHECKS {
+    if low >= LOW_CHECKS && closing().is_none() {
+        cortex_m::interrupt::free(|cs| CLOSING.borrow(cs).set(Some(now + CLOSE_WITHIN)));
+    }
+}
+
+fn closing() -> Option<u64> {
+    cortex_m::interrupt::free(|cs| CLOSING.borrow(cs).get())
+}
+
+pub fn leave(owner: u32) -> u64 {
+    if closing().is_none() {
+        return 0;
+    }
+    if owner == 0 || crate::process::is_boot_app(owner) {
+        shut_down();
+    }
+    close_in_time(owner);
+    1 << Key::Home as u8
+}
+
+pub fn close_in_time(owner: u32) {
+    if closing().is_some_and(|end| micros() >= end) {
+        let _ = crate::process::save_files(owner, true);
+        shut_down();
+    }
+}
+
+pub fn app_closed() {
+    if closing().is_some() {
         shut_down();
     }
 }
 
 fn shut_down() -> ! {
+    crate::keyboard::light_up();
     let mut display = Display::new();
     display.clear(Rgb565::BLACK).unwrap();
     let area = Rectangle::new(Point::new(16, 100), Size::new(288, 40));

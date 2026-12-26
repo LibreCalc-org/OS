@@ -15,9 +15,11 @@ macro_rules! syscall_definitions {
                 copy("2.4.0", buffer)
             }
             0x02 => fn reset() -> () {
+                let _ = crate::process::save_files(owner, false);
                 n0120_hardware::reset()
             }
             0x03 => fn power_off() -> () {
+                let _ = crate::process::save_files(owner, false);
                 n0120_hardware::power_off()
             }
             0x10 => fn exit(code: u32) -> () {
@@ -150,6 +152,7 @@ macro_rules! syscall_definitions {
                 crate::led::set(color as u16);
                 Ok(())
             }
+            /// The percentage in the low byte, then bit 8 for charging.
             0x60 => fn battery() -> u32 {
                 let percent = n0120_hardware::battery_percentage().map_err(|_| Error::EIO)?;
                 let full = n0120_hardware::battery_is_full();
