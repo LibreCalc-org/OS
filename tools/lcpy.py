@@ -111,6 +111,10 @@ class UsbDevice:
             handle.get_active_configuration()
         except usb.core.USBError:
             handle.set_configuration()
+        # The bootloader's DFU mode has the same ids, without these endpoints.
+        interface = handle.get_active_configuration()[(0, 0)]
+        if BULK_ENDPOINT not in {endpoint.bEndpointAddress for endpoint in interface}:
+            raise ConnectionError("the calculator is in DFU mode: start LibreCalc first")
         usb.util.claim_interface(handle, 0)
 
     @staticmethod

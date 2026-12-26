@@ -124,7 +124,7 @@ def llvm_tool(name):
 
 
 def run(command, cwd=None, hint=None):
-    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, errors="replace")
     if result.returncode != 0:
         message = hint(result.stderr) if hint else None
         message = message or f"{Path(command[0]).name} failed:\n{result.stderr.strip()}"
@@ -145,6 +145,11 @@ def external_data_object(data, directory):
     return directory / "extra-data.o"
 
 
+def app_name(image):
+    start = HEADER.unpack_from(image)[2]
+    return image[start:image.index(0, start)].decode(errors="replace")
+
+
 def link(nwa, data, eadk, address, end, directory):
     script = directory / "linker.ld"
     script.write_text(LINKER_SCRIPT.format(
@@ -157,6 +162,8 @@ def link(nwa, data, eadk, address, end, directory):
     def hint(errors):
         if "_eadk_external_data" in errors:
             return f"{nwa} uses external data: pass it as {nwa}=FILE"
+        if ".init_array" in errors:
+            return f"{nwa} has C++ objects with constructors that run at startup, which apps can't use"
 
     # lc_* are weak in librecalc.h, and a weak reference alone never pulls an archive member in.
     run(llvm_tool("ld.lld") + ["--script", str(script), "--gc-sections", "--allow-multiple-definition",
@@ -167,7 +174,10 @@ def link(nwa, data, eadk, address, end, directory):
     magic, api_level, name, _, _, _, size, magic_end = HEADER.unpack_from(image)
     if (magic, magic_end) != (MAGIC, MAGIC) or size != len(image):
         sys.exit(f"lcnwa: {nwa} did not link into a valid app")
-    return image, image[name:image.index(0, name)].decode(errors="replace"), api_level
+    name = app_name(image)
+    if not name.isprintable():
+        sys.exit(f"lcnwa: the name of {nwa} has a line break or another control character: {name!r}")
+    return image, name, api_level
 
 
 ICON_SIZE = (55, 56)
@@ -312,13 +322,17 @@ def build_lca(nwa, data, eadk):
 
 
 def read_lca(lca):
-    magic, size, count = LCA_HEADER.unpack_from(lca)
-    if magic != LCA_MAGIC or len(lca) != LCA_HEADER.size + size + 4 * count:
-        sys.exit("lcnwa: not an .lca file from `lcnwa.py build`")
-    image = lca[LCA_HEADER.size:LCA_HEADER.size + size]
-    relocations = struct.unpack_from(f"<{count}I", lca, LCA_HEADER.size + size)
-    _, _, name, _, _, _, _, _ = HEADER.unpack_from(image)
-    return image, relocations, image[name:image.index(0, name)].decode(errors="replace")
+    try:
+        magic, size, count = LCA_HEADER.unpack_from(lca)
+        if magic != LCA_MAGIC or len(lca) != LCA_HEADER.size + size + 4 * count:
+            raise ValueError
+        image = lca[LCA_HEADER.size:LCA_HEADER.size + size]
+        relocations = struct.unpack_from(f"<{count}I", lca, LCA_HEADER.size + size)
+        # Before the calculator erases anything.
+        relocate(image, relocations, SLOT_B.start)
+        return image, relocations, app_name(image)
+    except (struct.error, ValueError, TypeError):
+        sys.exit("lcnwa: not an .lca file from `lcnwa.py build`, or a damaged one")
 
 
 def load_app(argument, eadk):
@@ -353,6 +367,9 @@ def dfu(args):
             pairs.append((address, image))
             address = -(-(address + len(image)) // SECTOR) * SECTOR
     print(f"{args.output}: {end - address} bytes left in this region")
+    if not args.slot_b:
+        print(f"Only for the calculator that runs {args.firmware}: with another version, this file can damage "
+              "the firmware. `lcnwa.py install` works with any version.")
     # The calculator looks for apps on every sector: erase the rest, so earlier apps disappear.
     pairs += [(sector, b"\xff" * 4) for sector in range(address, end, SECTOR)]
     build_dfu(pairs, args.output)
@@ -387,8 +404,11 @@ def request(device, command, name="", data=b"", patient=False):
 def installed(device):
     apps = []
     for line in request(device, b"L").decode(errors="replace").splitlines():
-        address, size, name = line.split(" ", 2)
-        apps.append((int(address, 16), int(size), name))
+        try:
+            address, size, name = line.split(" ", 2)
+            apps.append((int(address, 16), int(size), name))
+        except ValueError:
+            continue  # the rest of a name with a line break in it
     return apps
 
 
