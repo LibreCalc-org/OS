@@ -51,9 +51,9 @@ pub(crate) fn ahb_frequency() -> u32 {
 pub fn initialize_system(mhz: u32) {
     assert!(mhz == STOCK_CPU_MHZ || mhz == FAST_CPU_MHZ || mhz == EPSILON_CPU_MHZ);
     let fast = mhz != STOCK_CPU_MHZ;
-    // CSI is 4 MHz; the wide VCO wants a 2 MHz reference, stock uses 1 MHz
-    let divm: u8 = if fast { 2 } else { 4 };
-    let divn = (mhz * u32::from(divm) / 4 - 1) as u16;
+    // CSI is 4 MHz; the wide VCO wants a reference of at least 2 MHz
+    let divm = 2;
+    let divn = (mhz / 2 - 1) as u16;
 
     let flash = unsafe { &*stm32h725::FLASH::ptr() };
     let pwr = unsafe { &*stm32h725::PWR::ptr() };
@@ -86,7 +86,7 @@ pub fn initialize_system(mhz: u32) {
         && pll.divr1en().is_disabled()
         && pll.pll1fracen().bit_is_clear()
         && pll.pll1vcosel().is_wide_vco()
-        && pll.pll1rge().is_range1() != fast
+        && pll.pll1rge().bits() == 1
         && rcc.pll1fracr().read().fracn1().bits() == 0
         && dividers.divn1().bits() == divn
         && dividers.divp1().is_div1()
@@ -157,7 +157,7 @@ pub fn initialize_system(mhz: u32) {
                 .pll1vcosel()
                 .wide_vco()
                 .pll1rge()
-                .bits(u8::from(fast))
+                .bits(1)
                 .divp1en()
                 .enabled()
                 .divq1en()
