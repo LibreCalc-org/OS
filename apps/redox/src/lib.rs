@@ -215,13 +215,9 @@ fn main() -> u32 {
                         ui.text_field(s.t("redox.search"), query)
                             .on_change(|q| *query = q);
                         let names = s.list("chemistry.element_names");
-                        let contains = |text: &str| {
-                            query.is_empty()
-                                || text
-                                    .as_bytes()
-                                    .windows(query.len())
-                                    .any(|part| part.eq_ignore_ascii_case(query.as_bytes()))
-                        };
+                        let plain = |text: &str| text.chars().map(unaccented).collect::<String>();
+                        let wanted = plain(query);
+                        let contains = |text: &str| plain(text).contains(&wanted);
                         let exact = |symbol: &str| symbol.eq_ignore_ascii_case(query);
                         let elements = || SYMBOLS.iter().enumerate();
                         let filtered = elements().filter(|(_, symbol)| exact(symbol)).chain(
@@ -310,6 +306,18 @@ fn equation_text(ui: &mut Ui, equation: &str, font: Font) {
     }
     for line in wrap(&text, font, CARD_WIDTH) {
         ui.text(&line).font(font);
+    }
+}
+
+/// The keyboard has no accents, so the search leaves them out.
+fn unaccented(letter: char) -> char {
+    match letter.to_ascii_lowercase() {
+        'à' | 'â' => 'a',
+        'é' | 'è' | 'ê' | 'ë' | 'É' => 'e',
+        'î' | 'ï' => 'i',
+        'ô' => 'o',
+        'û' | 'ü' => 'u',
+        letter => letter,
     }
 }
 
