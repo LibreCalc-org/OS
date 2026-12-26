@@ -11,7 +11,7 @@ mod space;
 mod table;
 mod view;
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{string::String, vec::Vec};
 use functions::{Functions, NAMES, Problem};
 use graph::Graph;
 use graphite_plot::CURVES;
