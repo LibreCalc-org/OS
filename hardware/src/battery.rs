@@ -3,7 +3,7 @@
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use stm32h7::stm32h725;
 
-use crate::mcu::{GPIOB, GPIOC, delay_us, set_field};
+use crate::mcu::{GPIOA, GPIOB, GPIOC, delay_us, set_field};
 
 const TIMEOUT: usize = 1_000_000;
 /// 96 % on the voltage curve: the top few percent are unreliable.
@@ -42,6 +42,7 @@ pub fn initialize_battery() -> Result<(), &'static str> {
     let _ = rcc.ahb1enr().read().bits();
     set_field(GPIOB, 0x00, 0, 2, 3);
     set_field(GPIOB, 0x0C, 0, 2, 0);
+    set_field(GPIOA, 0x00, 18, 2, 0); // PA9, high when plugged in.
     set_field(GPIOC, 0x00, 20, 2, 0);
     set_field(GPIOC, 0x0C, 20, 2, 1);
 

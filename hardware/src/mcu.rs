@@ -466,6 +466,6 @@ pub(crate) fn set_alternate_function(port: usize, pin: u32, function: u32) {
     set_field(port, offset, (pin % 8) * 4, 4, function);
 }
 
-pub(crate) fn delay_us(microseconds: u32) {
+pub fn delay_us(microseconds: u32) {
     cortex_m::asm::delay(CPU_MHZ.load(Ordering::Relaxed).saturating_mul(microseconds));
 }
