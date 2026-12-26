@@ -10,12 +10,15 @@ use n0120_hardware::{
 
 static STATE: Mutex<Cell<(u64, bool, u8, bool, bool)>> = Mutex::new(Cell::new((0, false, 0, false, false)));
 static SCREEN: Mutex<RefCell<Option<Screen>>> = Mutex::new(RefCell::new(None));
+/// (the keys, those that changed a moment ago, until when these stay as they are)
+static CONTACTS: Mutex<Cell<(u64, u64, u64)>> = Mutex::new(Cell::new((0, 0, 0)));
 static STOPPED_US: Mutex<Cell<u64>> = Mutex::new(Cell::new(0)); // The timer stops in standby.
 
 const FORCE_CLOSE: u64 = 1 << Key::Shift as u8 | 1 << Key::Alpha as u8 | 1 << Key::Home as u8;
 const DIM_AFTER: u64 = 30_000_000;
 const DARK_AFTER: u64 = 60_000_000;
 const DIM_LEVEL: u8 = 2;
+const BOUNCE: u64 = 10_000;
 const WORKING: u64 = 5_000_000;
 const KEYS_EVERY: u64 = 50_000;
 
@@ -125,6 +128,32 @@ fn off_deadline() -> u64 {
     auto_off().map_or(u64::MAX, |after| used + after)
 }
 
+fn read_keys() -> (u64, u64) {
+    let raw = n0120_hardware::read_keyboard();
+    let now = micros();
+    cortex_m::interrupt::free(|cs| {
+        let contacts = CONTACTS.borrow(cs);
+        let (mut keys, mut recent, mut until) = contacts.get();
+        if now >= until {
+            recent = 0;
+        }
+        let changed = (raw ^ keys) & !recent;
+        if changed != 0 {
+            keys ^= changed;
+            recent |= changed;
+            until = now + BOUNCE;
+        }
+        contacts.set((keys, recent, until));
+        (keys, if raw == keys { u64::MAX } else { until })
+    })
+}
+
+/// All keys count as released, also while the last one still bounces.
+fn forget_keys() {
+    let until = micros() + BOUNCE;
+    cortex_m::interrupt::free(|cs| CONTACTS.borrow(cs).set((0, u64::MAX, until)));
+}
+
 fn wait_onoff_released() {
     while Key::OnOff.is_pressed(n0120_hardware::read_keyboard()) {}
     let end = micros() + 20_000;
@@ -183,6 +212,7 @@ fn sleep() {
     n0120_hardware::restart_battery(false);
     let backlight = n0120_hardware::screen_on(level);
     wait_onoff_released();
+    forget_keys();
     with_screen(|screen| {
         (screen.backlight, screen.active, screen.shown) = (backlight, micros(), Shown::Bright);
     });
@@ -209,17 +239,18 @@ fn wait(
         screen.shown == Shown::Dark
     });
     let keys = loop {
-        let mut raw = n0120_hardware::read_keyboard();
+        let (mut raw, mut settled) = read_keys();
         let off = if auto_off { off_deadline() } else { u64::MAX };
         if Key::OnOff.is_pressed(raw) && !dark || raw == 0 && micros() >= off {
             sleep();
-            raw = n0120_hardware::read_keyboard();
+            (raw, settled) = read_keys();
         }
         crate::power::check_battery();
         let (screen_deadline, woke) = screen_deadline(raw != 0);
         if woke {
             // The key that lit the screen up isn't typed.
             while n0120_hardware::read_keyboard() != 0 {}
+            forget_keys();
             raw = 0;
         }
         dark = with_screen(|screen| screen.shown == Shown::Dark);
@@ -232,6 +263,7 @@ fn wait(
                 wait_for_key_or_deadline(
                     end.min(screen_deadline)
                         .min(off)
+                        .min(settled)
                         .min(crate::power::next_check()),
                     raw != 0,
                 );

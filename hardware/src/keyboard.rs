@@ -198,13 +198,9 @@ fn read_analog_columns() -> [u16; 2] {
     adc.isr()
         .write(|w| w.eoc().clear().eos().clear().ovr().clear());
     adc.cr().modify(|_, w| w.adstart().set_bit());
-    let mut samples = [0; 2];
-    for sample in &mut samples {
-        wait_ready("keyboard ADC conversion", || adc.isr().read().eoc().bit());
-        *sample = adc.dr().read().rdata().bits();
-    }
+    // Not EOC: an interrupt can outlast both conversions, and reading the first clears it.
     wait_ready("keyboard ADC sequence", || adc.isr().read().eos().bit());
-    samples
+    [(); 2].map(|_| adc.dr().read().rdata().bits())
 }
 
 #[derive(Clone, Copy)]
