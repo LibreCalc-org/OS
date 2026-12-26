@@ -122,7 +122,6 @@ fn main() -> ! {
 
     initialize_keyboard();
     if Key::Six.is_pressed(read_keyboard()) {
-        Led::new().set_color(Rgb565::BLUE);
         const ROM: u32 = 0x1FF0_9800;
         let stack = unsafe { read_volatile(ROM as *const u32) };
         let reset = unsafe { read_volatile((ROM + 4) as *const u32) };
