@@ -21,7 +21,7 @@ use graphite_ui::{
 use librecalc_abi::setting;
 use librecalc_eigenmath as eigenmath;
 use librecalc_math::{AngleMode, MathErr};
-use librecalc_numeric::round_decimals;
+use librecalc_numeric::{Notation, round_decimals};
 
 librecalc_abi::app!(
     "apps.calculation",
@@ -114,6 +114,11 @@ fn main() -> u32 {
     let digits = librecalc_abi::setting(setting::PRECISION)
         .unwrap_or(10)
         .clamp(1, 14) as usize;
+    let notation = match librecalc_abi::setting(setting::DISPLAY_MODE) {
+        Ok(1) => Notation::Scientific,
+        Ok(2) => Notation::Engineering,
+        _ => Notation::Decimal,
+    };
     // The calculation picked in the history, and which part: 0 its expression, 1 its result,
     // 2 its approximation.
     let (mut input, mut selected, mut menu) =
@@ -198,7 +203,7 @@ fn main() -> u32 {
             match selected.take() {
                 Some((row, at)) => {
                     if let Some(text) = part(&history[row], at) {
-                        input.paste(&round_decimals(text, 14));
+                        input.paste(&round_decimals(text, 14, Notation::Decimal));
                     }
                 }
                 None => calculate = true,
@@ -316,8 +321,15 @@ fn main() -> u32 {
                     // Only what can be seen is laid out: 12 long results don't fit in memory.
                     let seen =
                         picked.is_some() || known.is_none_or(|height| ui.in_view(top, height));
-                    let mut card =
-                        seen.then(|| Card::new(entry, picked.map(|(_, at)| at), digits, s, theme));
+                    let mut card = seen.then(|| {
+                        Card::new(
+                            entry,
+                            picked.map(|(_, at)| at),
+                            (digits, notation),
+                            s,
+                            theme,
+                        )
+                    });
                     let height = card.as_ref().map_or(known.unwrap_or(0), |card| card.height);
                     heights[row] = Some(height);
                     if picked.is_none() && !ui.in_view(top, height) {
@@ -415,7 +427,7 @@ impl Card {
     fn new(
         (expr, result, approx): &saved::Entry,
         selected: Option<usize>,
-        digits: usize,
+        (digits, notation): (usize, Notation),
         s: Lang,
         theme: Theme,
     ) -> Self {
@@ -429,8 +441,18 @@ impl Card {
             true => theme.focus_text,
             false => theme.text,
         };
+        let shown = |text: &str| {
+            // The exact result stays as it is, except when it is only a number: 123456 is 1.23456·10^(5).
+            let whole = notation != Notation::Decimal
+                && text
+                    .trim_start_matches('-')
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit());
+            let decimal = if whole { ".0" } else { "" };
+            round_decimals(&format!("{text}{decimal}"), digits, notation)
+        };
         let mut result = match result {
-            Ok(exact) => editor::parse(&round_decimals(exact, digits)),
+            Ok(exact) => editor::parse(&shown(exact)),
             Err(error) => {
                 let message = s.list("calculation.errors").get(*error).copied();
                 message.unwrap_or("?").chars().map(Item::Char).collect()
@@ -440,7 +462,7 @@ impl Card {
         let split = result.len();
         if !approx.is_empty() {
             result.push(Item::Char('≈'));
-            result.extend(editor::parse(&round_decimals(approx, digits)));
+            result.extend(editor::parse(&shown(approx)));
         }
         // Lines that fit the card, in the color of part `at`.
         let lines = |items: &[Item], at, input| {

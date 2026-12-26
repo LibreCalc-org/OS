@@ -93,12 +93,12 @@ fn set(key: &[u8], value: u32) {
 
 struct Contributor {
     github: &'static str,
-    role: &'static str,
+    role: usize,
     avatar: &'static [u8],
 }
 
 macro_rules! contributor {
-    ($name:literal, $role:literal) => {
+    ($name:literal, $role:expr) => {
         Contributor {
             github: concat!("@", $name),
             role: $role,
@@ -107,13 +107,17 @@ macro_rules! contributor {
     };
 }
 
+const LEAD: usize = 0;
+const CONTRIBUTOR: usize = 1;
+const RETIRED: usize = 2;
+
 const CONTRIBUTORS: &[Contributor] = &[
-    contributor!("andr3i1010", "Lead Dev"),
-    contributor!("Bjarnos", "Lead Dev"),
-    contributor!("404BugX", "Contributor"),
-    contributor!("elaralia", "Contributor"),
-    contributor!("Gaphilly", "Contributor"),
-    contributor!("InformatiquePro", "Retired Dev"),
+    contributor!("andr3i1010", LEAD),
+    contributor!("Bjarnos", LEAD),
+    contributor!("404BugX", CONTRIBUTOR),
+    contributor!("elaralia", CONTRIBUTOR),
+    contributor!("Gaphilly", CONTRIBUTOR),
+    contributor!("InformatiquePro", RETIRED),
 ];
 
 /// How deep a page is, to slide forwards when going deeper and backwards when coming back.
@@ -196,7 +200,7 @@ fn main() -> u32 {
             .show(|ui| match page {
                 Page::Main => {
                     if ui
-                        .list_row(Icon::CircleDashed, s.t("settings.math"), "5")
+                        .list_row(Icon::CircleDashed, s.t("settings.math"), "3")
                         .clicked
                     {
                         page = Page::Math;
@@ -280,24 +284,6 @@ fn main() -> u32 {
                         precision_error = false;
                         page = Page::Precision;
                     }
-
-                    choice(
-                        ui,
-                        setting::INPUT_FORMAT,
-                        s.t("settings.input_format"),
-                        &[s.t("settings.natural"), s.t("settings.linear")],
-                    );
-
-                    choice(
-                        ui,
-                        setting::COMPLEX_FORMAT,
-                        s.t("settings.complex_format"),
-                        &[
-                            s.t("settings.real"),
-                            s.t("settings.cartesian"),
-                            s.t("settings.polar"),
-                        ],
-                    );
 
                     if ui.button(s.t("settings.back")).clicked {
                         page = Page::Main;
@@ -438,19 +424,24 @@ fn main() -> u32 {
                         });
 
                     for buttons in [
-                        [("- 1 h", (h + 23) % 24, m), ("+ 1 h", (h + 1) % 24, m)],
-                        [
-                            ("- 10 min", h, (m + 50) % 60),
-                            ("+ 10 min", h, (m + 10) % 60),
-                        ],
-                        [("- 1 min", h, (m + 59) % 60), ("+ 1 min", h, (m + 1) % 60)],
+                        [("- 1 h", -60), ("+ 1 h", 60)],
+                        [("- 10 min", -10), ("+ 10 min", 10)],
+                        [("- 1 min", -1), ("+ 1 min", 1)],
                     ] {
                         ui.row().gap(6).show(|ui| {
-                            for (label, hours, minutes) in buttons {
+                            for (label, minutes) in buttons {
                                 ui.column().grow(1).show(|ui| {
                                     if ui.button(label).clicked {
+                                        let time = ((h * 60 + m) as i32 + minutes)
+                                            .rem_euclid(24 * 60)
+                                            as u32;
+                                        // The minute buttons also start the minute, to set
+                                        // the clock by another one.
+                                        let sec = if minutes % 60 == 0 { sec } else { 0 };
                                         graphite_ui::shared::saved(librecalc_abi::set_time(
-                                            hours, minutes, 0,
+                                            time / 60,
+                                            time % 60,
+                                            sec,
                                         ));
                                     }
                                 });
@@ -524,7 +515,9 @@ fn main() -> u32 {
                                 ui.image(contrib.avatar, 32, 32).radius(16);
                                 ui.column().grow(1).gap(2).show(|ui| {
                                     ui.text(contrib.github).font(Font::BodyStrong).color(accent);
-                                    ui.text(contrib.role).font(Font::Small).color(secondary);
+                                    ui.text(s.list("settings.roles")[contrib.role])
+                                        .font(Font::Small)
+                                        .color(secondary);
                                 });
                             });
                     }

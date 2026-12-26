@@ -252,7 +252,7 @@
     "clock": "Horloge",
     "stopwatch": "Chronomètre",
     "running": "En cours...",
-    "paused": "En pause",
+    "paused_reset": "En pause  Effacer : Remettre à zéro",
     "ready": "Prêt"
   },
   "elements": {
@@ -358,6 +358,11 @@
     "reset_message": "Réglages seuls, apps conservées.",
     "reset": "Réinitialiser",
     "contributors": "Contributeurs",
+    "roles": [
+      "Développeur principal",
+      "Contributeur",
+      "Ancien développeur"
+    ],
     "radians": "Radians",
     "degrees": "Degrés",
     "gradians": "Grad",
@@ -367,13 +372,6 @@
     "engineering": "Ingénieur",
     "result_format": "Format résultat",
     "precision": "Chiffres signif.",
-    "natural": "Naturelle",
-    "linear": "En ligne",
-    "input_format": "Format écriture",
-    "real": "Réel",
-    "cartesian": "Algébrique",
-    "polar": "Exponentielle",
-    "complex_format": "Forme complexe",
     "light_theme": "Thème clair",
     "accent": "Couleur d'accent",
     "accents": ["Bleu", "Violet", "Vert", "Orange", "Rose"],

@@ -252,7 +252,7 @@
     "clock": "Clock",
     "stopwatch": "Stopwatch",
     "running": "Running...",
-    "paused": "Paused",
+    "paused_reset": "Paused  Backspace: Reset",
     "ready": "Ready"
   },
   "elements": {
@@ -358,6 +358,11 @@
     "reset_message": "Settings only; apps stay.",
     "reset": "Reset",
     "contributors": "Contributors",
+    "roles": [
+      "Lead developer",
+      "Contributor",
+      "Former developer"
+    ],
     "radians": "Radians",
     "degrees": "Degrees",
     "gradians": "Gradians",
@@ -367,13 +372,6 @@
     "engineering": "Engineering",
     "result_format": "Result format",
     "precision": "Significant figs",
-    "natural": "Natural",
-    "linear": "Linear",
-    "input_format": "Input format",
-    "real": "Real",
-    "cartesian": "Cartesian",
-    "polar": "Polar",
-    "complex_format": "Complex format",
     "light_theme": "Light theme",
     "accent": "Accent color",
     "accents": ["Blue", "Violet", "Green", "Orange", "Rose"],
