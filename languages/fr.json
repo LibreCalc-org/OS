@@ -514,6 +514,8 @@
     "syntax": "Erreur de syntaxe",
     "unknown": "Nom inconnu : {name}",
     "complex": "Trop complexe",
+    "circular": "Se contient elle-même : choisir un type récurrent",
+    "range": "Un nombre entier de {from} à {to}",
     "switch": "Onglets",
     "open": "Ouvrir",
     "quit": "Quitter",

@@ -31,13 +31,13 @@ const INSERTS: [&str; 7] = ["u(n)", "v(n)", "w(n)", "u(n+1)", "v(n+1)", "w(n+1)"
 
 enum Dialog {
     None,
-    Insert(usize),
+    Insert,
     Sum {
         sequence: usize,
         from: String,
         to: String,
     },
-    End(String),
+    End(String, bool),
 }
 
 enum Focused {
@@ -122,6 +122,14 @@ impl App {
         } else {
             (false, false)
         };
+        let up = inside
+            && !open
+            && match self.tabs.selected {
+                0 => false,
+                1 => self.first().is_some_and(|first| self.row > first),
+                _ => true,
+            }
+            && ui.take(Key::Up);
 
         ui.status_bar(s.t("apps.sequences"));
         let labels = [
@@ -158,7 +166,7 @@ impl App {
                 ui.hints(hints);
             }
             1 => {
-                self.table(ui, s);
+                self.table(ui, s, up);
                 if self.tabs.active {
                     ui.hints(&[
                         ("^ v", s.t("sequences.scroll")),
@@ -172,7 +180,7 @@ impl App {
                     ]);
                 }
             }
-            _ => self.graph(ui, s, left, right),
+            _ => self.graph(ui, s, left, right, up),
         }
         self.dialogs(ui, s);
     }
@@ -237,10 +245,9 @@ impl App {
                     if focus == index {
                         focused = Focused::Expression;
                         if !ui.held(Key::ShiftOn) && ui.take(Key::XNT) {
-                            definition.expr.push('n');
-                            changed = true;
+                            ui.insert("n");
                         } else if !ui.held(Key::ShiftOn) && ui.take(Key::Toolbox) {
-                            dialog = Some(Dialog::Insert(q));
+                            dialog = Some(Dialog::Insert);
                         }
                     }
                     let label = format!("{name}({})=", ["n", "n+1", "n+2"][order]);
@@ -256,6 +263,11 @@ impl App {
                         }
                     };
                     problem(ui, &errors[0]);
+                    if sequences.circular[q] {
+                        ui.text(s.t("sequences.circular"))
+                            .font(Font::Small)
+                            .color(RED_500);
+                    }
 
                     for term in 0..order {
                         let label = format!("{name}({})=", definition.start + term as i64);
@@ -315,13 +327,20 @@ impl App {
         });
     }
 
-    fn table(&mut self, ui: &mut Ui, s: Lang) {
+    fn first(&self) -> Option<i64> {
+        self.sequences
+            .defined()
+            .map(|q| self.sequences.start(q))
+            .min()
+    }
+
+    fn table(&mut self, ui: &mut Ui, s: Lang, up: bool) {
         let defined: Vec<usize> = self.sequences.defined().collect();
-        let Some(first) = defined.iter().map(|&q| self.sequences.start(q)).min() else {
+        let Some(first) = self.first() else {
             return Self::none(ui, s);
         };
         if self.tabs.active {
-            if ui.take(Key::Up) {
+            if up {
                 self.row -= 1;
             } else if ui.take(Key::Down) {
                 self.row += 1;
@@ -379,14 +398,18 @@ impl App {
         });
     }
 
-    fn graph(&mut self, ui: &mut Ui, s: Lang, left: bool, right: bool) {
+    fn graph(&mut self, ui: &mut Ui, s: Lang, left: bool, right: bool, up: bool) {
         let defined: Vec<usize> = self.sequences.defined().collect();
         if defined.is_empty() {
             Self::none(ui, s);
-            return ui.hints(&[
-                ("< >", s.t("sequences.switch")),
-                ("Back", s.t("sequences.quit")),
-            ]);
+            return if self.tabs.active {
+                ui.hints(&[("Back", s.t("sequences.tabs"))]);
+            } else {
+                ui.hints(&[
+                    ("< >", s.t("sequences.switch")),
+                    ("Back", s.t("sequences.quit")),
+                ]);
+            };
         }
         let (mut q, mut n) = self.trace;
         let mut at = defined.iter().position(|&d| d == q).unwrap_or(0);
@@ -394,25 +417,32 @@ impl App {
             n += i64::from(right) - i64::from(left);
             if ui.take(Key::Down) {
                 at = (at + 1) % defined.len();
-            } else if ui.take(Key::Up) {
+            } else if up {
                 at = (at + defined.len() - 1) % defined.len();
             } else if ui.take(Key::OK) || ui.take(Key::EXE) {
-                self.dialog = Dialog::End(format!("{}", self.end));
+                self.dialog = Dialog::End(format!("{}", self.end), false);
             }
         }
         q = defined[at];
-        let last =
-            |sequences: &Sequences, q: usize, end: i64| end.min(sequences.start(q) + MAX_PLOTTED);
-        n = n.clamp(
-            self.sequences.start(q),
-            last(&self.sequences, q, self.end).max(self.sequences.start(q)),
-        );
+        let last = |sequences: &Sequences, q: usize, end: i64| {
+            let start = sequences.start(q);
+            if end > start {
+                end.min(start + MAX_TERMS - 1)
+            } else {
+                start + DEFAULT_END
+            }
+        };
+        n = n.clamp(self.sequences.start(q), last(&self.sequences, q, self.end));
         self.trace = (q, n);
         let value = self.sequences.term(q, n);
 
         let mut points = Vec::new();
         for &d in &defined {
-            for k in self.sequences.start(d)..=last(&self.sequences, d, self.end) {
+            let (from, to) = (self.sequences.start(d), last(&self.sequences, d, self.end));
+            // An odd step, or an alternating sequence would show only one of its halves.
+            let step = (to - from - 1) / MAX_PLOTTED;
+            let step = if step == 0 { 1 } else { (step + 1) | 1 };
+            for k in (from..=to).step_by(step as usize) {
                 let y = self.sequences.term(d, k);
                 if y.is_finite() {
                     points.push((d, k as f64, y));
@@ -504,8 +534,7 @@ impl App {
         };
         match &mut self.dialog {
             Dialog::None => {}
-            Dialog::Insert(q) => {
-                let q = *q;
+            Dialog::Insert => {
                 let mut picked = None;
                 panel(ui, 300, &mut |ui| {
                     ui.text(s.t("sequences.insert")).font(Font::TitleStrong);
@@ -517,8 +546,7 @@ impl App {
                     close = ui.take(Key::Back) || ui.take(Key::Toolbox);
                 });
                 if let Some(item) = picked {
-                    self.sequences.definitions[q].expr.push_str(item);
-                    self.changed();
+                    ui.insert(item);
                     close = true;
                 }
             }
@@ -540,6 +568,10 @@ impl App {
                         let step = usize::from(row.clicked || row.focused && ui.take(Key::Right))
                             + (defined.len() - 1) * usize::from(row.focused && ui.take(Key::Left));
                         *sequence = defined[(at + step) % defined.len()];
+                        let start = sequences.start(*sequence);
+                        if step != 0 && index_of(from).is_some_and(|from| from < start) {
+                            (*from, *to) = (format!("{start}"), format!("{}", start + 9));
+                        }
                         ui.math_field("n1 =", "", from)
                             .on_change(|text| *from = text);
                         ui.math_field("n2 =", "", to).on_change(|text| *to = text);
@@ -559,20 +591,36 @@ impl App {
                     close = ui.take(Key::Back);
                 });
             }
-            Dialog::End(text) => {
+            Dialog::End(text, refused) => {
                 let mut apply = false;
+                let first = self
+                    .sequences
+                    .defined()
+                    .map(|q| self.sequences.start(q))
+                    .min();
+                let range = first.unwrap_or(0) + 1..=first.unwrap_or(0) + MAX_TERMS - 1;
                 panel(ui, 240, &mut |ui| {
                     ui.text(s.t("sequences.last")).font(Font::TitleStrong);
                     ui.math_field("n =", "", text)
-                        .on_change(|next| *text = next);
+                        .on_change(|next| (*text, *refused) = (next, false));
+                    if *refused {
+                        let message = s
+                            .t("sequences.range")
+                            .replace("{from}", &format!("{}", range.start()))
+                            .replace("{to}", &format!("{}", range.end()));
+                        ui.text(&message).font(Font::Small).color(RED_500);
+                    }
                     apply = ui.take(Key::OK) || ui.take(Key::EXE);
                     close = ui.take(Key::Back);
                 });
-                if let Some(end) = index_of(text).filter(|_| apply) {
-                    self.end = end.clamp(1, 9999);
-                    self.window = None;
-                    self.dirty = true;
-                    close = true;
+                match index_of(text).filter(|end| range.contains(end)) {
+                    Some(end) if apply => {
+                        self.end = end;
+                        self.window = None;
+                        self.dirty = true;
+                        close = true;
+                    }
+                    _ => *refused |= apply,
                 }
             }
         }

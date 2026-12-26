@@ -1031,6 +1031,14 @@ impl Ui {
             .min(self.now.saturating_add(milliseconds.saturating_mul(1_000)));
     }
 
+    pub fn insert(&mut self, text: &str) {
+        if let Some(input) = &mut self.math_input {
+            input.editor.type_str(text);
+            input.dirty = true;
+            self.repaint_after(0);
+        }
+    }
+
     pub fn set_focus(&mut self, focus: usize) {
         (self.focus, self.motion, self.chosen) = (focus, 0, true);
         // A dialog that just closed gives this focus back, not the one from before it.

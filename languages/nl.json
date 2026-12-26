@@ -514,6 +514,8 @@
     "syntax": "Syntaxfout",
     "unknown": "Onbekende naam: {name}",
     "complex": "Te complex",
+    "circular": "Gebruikt zichzelf: kies een recursief type",
+    "range": "Een geheel getal van {from} tot {to}",
     "switch": "Tabbladen",
     "open": "Openen",
     "quit": "Sluiten",

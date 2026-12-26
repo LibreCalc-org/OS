@@ -514,6 +514,8 @@
     "syntax": "Syntax error",
     "unknown": "Unknown name: {name}",
     "complex": "Too complex",
+    "circular": "Uses itself: choose a recursive type",
+    "range": "A whole number from {from} to {to}",
     "switch": "Tabs",
     "open": "Open",
     "quit": "Quit",
