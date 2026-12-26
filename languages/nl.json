@@ -395,7 +395,7 @@
   },
   "units": {
     "input_placeholder": "Bijv. 1m + 1km -> cm",
-    "insert": "Eenheid / voorbeeld invoegen",
+    "insert": "Eenheid invoegen",
     "requested": "Gevraagde omrekening",
     "common": "Gangbare omrekeningen",
     "hint_toolbox": "Eenheden / Voorbeelden",
@@ -437,6 +437,7 @@
       "Molaire concentratie",
       "Dichtheid",
       "Molaire massa",
+      "Stroomsterkte",
       "Afgeleide grootheid"
     ]
   },

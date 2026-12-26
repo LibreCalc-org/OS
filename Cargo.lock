@@ -926,6 +926,7 @@ name = "librecalc-units"
 version = "1.0.1"
 dependencies = [
  "graphite-ui",
+ "libm",
  "librecalc-abi",
  "librecalc-i18n",
  "librecalc-numeric",
