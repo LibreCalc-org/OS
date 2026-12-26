@@ -779,10 +779,7 @@ fn main() -> u32 {
                     ui.column().grow(1).padding(10, 6).gap(6).show(|ui| {
                         for (index, mode) in Quality::ALL.into_iter().enumerate() {
                             let detail = if mode == quality { "▶" } else { "" };
-                            if ui
-                                .list_row(Icon::CircleDashed, s.t(mode.label()), detail)
-                                .clicked
-                            {
+                            if ui.list_row(Icon::Image, s.t(mode.label()), detail).clicked {
                                 selected = Some((index, mode));
                                 ui.exit(0);
                             }

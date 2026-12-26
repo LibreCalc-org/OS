@@ -361,7 +361,7 @@ fn main() -> u32 {
                                 .gap(8)
                                 .align(Align::Center)
                                 .show(|ui| {
-                                    ui.icon(Icon::CircleDashed).size(16).color(COLOR);
+                                    ui.icon(Icon::TriangleAlert).size(16).color(COLOR);
                                     ui.text(&message(s, law, invalid))
                                         .font(Font::Small)
                                         .color(theme.secondary);

@@ -869,7 +869,7 @@ fn message(ui: &mut Ui, s: Lang, error: Error) {
     let secondary = ui.theme.secondary;
     let text = s.list("statistics.errors")[error as usize];
     ui.row().padding(16, 10).show(|ui| {
-        ui.icon(Icon::CircleDashed).size(16).color(AMBER_600);
+        ui.icon(Icon::TriangleAlert).size(16).color(AMBER_600);
         ui.column().width(6);
         ui.text(text).font(Font::Small).color(secondary);
     });

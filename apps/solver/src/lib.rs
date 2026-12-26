@@ -652,7 +652,7 @@ impl App {
                         .gap(8)
                         .align(Align::Center)
                         .show(|ui| {
-                            ui.icon(Icon::CircleDashed).size(16).color(AMBER_600);
+                            ui.icon(Icon::TriangleAlert).size(16).color(AMBER_600);
                             ui.column().show(|ui| {
                                 for line in wrap(message, Font::Body, 256) {
                                     ui.text(&line).color(theme.secondary);

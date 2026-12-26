@@ -265,7 +265,7 @@ impl Storage {
 
         let files = format!("{count} / {}", librecalc_abi::STORE_KEYS);
         if ui
-            .list_row(Icon::CircleDashed, s.t("settings.storage_files"), &files)
+            .list_row(Icon::Folder, s.t("settings.storage_files"), &files)
             .clicked
         {
             (self.row, self.top) = (0, 0);
@@ -279,7 +279,7 @@ impl Storage {
                     .replace("{free}", &byte_size(slot_usage(slot).0))
             };
             if ui
-                .list_row(Icon::CircleDashed, slot_name(s, slot), &value)
+                .list_row(Icon::HardDrive, slot_name(s, slot), &value)
                 .clicked
             {
                 *page = Page::StorageSlot(slot);
@@ -319,7 +319,7 @@ impl Storage {
                 Font::Body,
                 200 - text_size(&size, Font::Body).width,
             );
-            if ui.list_row(Icon::CircleDashed, &name, &size).clicked {
+            if ui.list_row(Icon::File, &name, &size).clicked {
                 (self.file, self.line) = (key.into(), 0);
                 *page = Page::StorageFile;
             }

@@ -158,7 +158,7 @@ fn main() -> u32 {
                             .gap(8)
                             .align(Align::Center)
                             .show(|ui| {
-                                ui.icon(Icon::CircleDashed).size(16).color(AMBER_600);
+                                ui.icon(Icon::TriangleAlert).size(16).color(AMBER_600);
                                 ui.text(err).font(Font::Small).color(secondary);
                             });
                     }
@@ -191,7 +191,7 @@ fn main() -> u32 {
                         ui.column().height(155).scroll().gap(4).show(|ui| {
                             ui.list_row(Icon::Folder, s.t("redox.all_elements"), "")
                                 .on_click(|| next_modal = Some(Modal::Elements(String::new())));
-                            ui.list_row(Icon::CircleDashed, s.t("redox.clear"), "")
+                            ui.list_row(Icon::Eraser, s.t("redox.clear"), "")
                                 .on_click(|| {
                                     equation.clear();
                                     changed = true;

@@ -14,7 +14,7 @@ const FONTS: [(&str, &str, f32); 8] = [
 ];
 const EXTRA: &str = "ΔΩπ∂∅∏∑−√∞∫≈≠≤≥←→↑↓▶ᴇ⁰⁴⁵⁶⁷⁸⁹⁻—"; //for math and chemistry to properly work
 const ICON_SIZES: [f32; 3] = [16.0, 20.0, 24.0];
-const ICONS: [(&str, char); 29] = [
+const ICONS: [(&str, char); 44] = [
     ("BatteryFull", '\u{e055}'),
     ("Calculator", '\u{e1bc}'),
     ("ChevronRight", '\u{e06f}'),
@@ -44,6 +44,21 @@ const ICONS: [(&str, char); 29] = [
     ("ArrowRight", '\u{e049}'),
     ("RotateCw", '\u{e149}'),
     ("Server", '\u{e153}'),
+    ("TriangleAlert", '\u{e193}'),
+    ("Eraser", '\u{e28f}'),
+    ("Image", '\u{e0f6}'),
+    ("Monitor", '\u{e11d}'),
+    ("Cpu", '\u{e0a9}'),
+    ("HardDrive", '\u{e0ed}'),
+    ("Info", '\u{e0f9}'),
+    ("TriangleRight", '\u{e4ed}'),
+    ("Hash", '\u{e0ef}'),
+    ("DecimalsArrowRight", '\u{e65d}'),
+    ("Type", '\u{e198}'),
+    ("Languages", '\u{e0fe}'),
+    ("Timer", '\u{e1e0}'),
+    ("Users", '\u{e1a4}'),
+    ("File", '\u{e0c0}'),
 ];
 
 fn rasterize(path: &str, size: f32, characters: impl Iterator<Item = char>) -> String {
