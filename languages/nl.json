@@ -284,8 +284,7 @@
     "density": "rho (Dichtheid)",
     "electron_affinity": "Eea (Elektronenaffiniteit)",
     "ionisation": "Ei (Ionisatie-energie)",
-    "conditions": "Waarden voor T = 0 °C en P = 1 atm",
-    "conditions_note": "(dichtheid en druk bij kamertemperatuur)."
+    "conditions": "Waarden bij kamertemperatuur en 1 atm"
   },
   "redox": {
     "input_placeholder": "Bijv. MnO4- + Fe2+ -> Mn2+ + Fe3+",

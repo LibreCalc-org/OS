@@ -12,7 +12,7 @@ const FONTS: [(&str, &str, f32); 8] = [
     ("Code", "JetBrainsMono-Medium", 13.0),
     ("CodeSmall", "JetBrainsMono-Medium", 11.0),
 ];
-const EXTRA: &str = "ΔΩπ∂∅∏∑−√∞∫≈≠≤≥←→↑↓▶ᴇ"; //for math to properly work
+const EXTRA: &str = "ΔΩπ∂∅∏∑−√∞∫≈≠≤≥←→↑↓▶ᴇ⁰⁴⁵⁶⁷⁸⁹⁻—"; //for math and chemistry to properly work
 const ICON_SIZES: [f32; 3] = [16.0, 20.0, 24.0];
 const ICONS: [(&str, char); 29] = [
     ("BatteryFull", '\u{e055}'),
@@ -64,8 +64,13 @@ fn rasterize(path: &str, size: f32, characters: impl Iterator<Item = char>) -> S
             .unwrap();
             continue;
         }
-        // The fonts have no small capital.
-        let drawn = if character == 'ᴇ' { 'E' } else { character };
+        let drawn = match character {
+            // The fonts have no small capital.
+            'ᴇ' => 'E',
+            // JetBrains Mono has no superscript minus, and its macron looks the same.
+            '⁻' if !font.has_glyph(character) => '¯',
+            _ => character,
+        };
         assert!(
             font.has_glyph(drawn) || drawn == '\u{ad}',
             "{path} has no {drawn:?}"
