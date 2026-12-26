@@ -116,6 +116,7 @@ jobs:
         with:
           body_path: tag-notes.md
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             build/librecalc.dfu
             build/librecalc-bootloader.dfu

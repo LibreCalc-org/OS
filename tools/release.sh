@@ -8,6 +8,10 @@ if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
 	echo "usage: $0 <major.minor.patch[-pre]>" >&2
 	exit 1
 fi
+if (( ${#version} > 7 )); then
+	echo "the firmware header has room for a version of 7 characters" >&2
+	exit 1
+fi
 tag="v$version"
 
 cd "$(git rev-parse --show-toplevel)"
@@ -16,14 +20,20 @@ if [[ -n "$(git status --porcelain)" ]]; then
 	echo "working tree is not clean" >&2
 	exit 1
 fi
+if [[ "$(git branch --show-current)" != main ]]; then
+	echo "releases are made from main" >&2
+	exit 1
+fi
+git fetch --tags origin
+git merge --ff-only origin/main
+if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+	echo "main has commits that aren't pushed" >&2
+	exit 1
+fi
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
 	echo "tag $tag already exists" >&2
 	exit 1
 fi
-
-branch="$(git branch --show-current)"
-git fetch --tags origin
-git pull --ff-only origin "$branch"
 
 python3 tools/update_avatars.py
 
@@ -33,6 +43,5 @@ cargo metadata --format-version 1 >/dev/null
 
 git add Cargo.toml Cargo.lock apps/settings/src/img
 git commit -m "Version bump to $tag"
-git push origin "$branch"
-git tag "$tag"
-git push origin "$tag"
+git tag -a "$tag"
+git push --atomic origin main "$tag"
