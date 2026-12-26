@@ -21,7 +21,7 @@ mod usb;
 pub use backlight::Backlight;
 pub use battery::{
     battery_is_charging, battery_is_full, battery_percentage, battery_voltage,
-    initialize_battery,
+    initialize_battery, restart_battery,
 };
 pub use console::Console;
 #[cfg(target_os = "none")]
@@ -39,7 +39,7 @@ pub use mcu::{
     screen_off, screen_on, serial_number, standby, suspend,
 };
 pub use mmio::*;
-pub use rtc::{get_time, initialize_rtc, set_time};
+pub use rtc::{calendar_us, get_time, initialize_rtc, set_time};
 pub use spi::{erase_external_flash, initialize_spi, program_external_flash};
 pub use timer::{initialize_timer, micros, sleep_until};
 pub use usb::{UsbBus, initialize_usb, initialize_usb_hardware, usb_powered};

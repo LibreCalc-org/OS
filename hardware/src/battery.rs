@@ -12,6 +12,21 @@ const FULL_MILLIVOLTS: u32 = 4_178;
 // is plugged in or out.
 const STEP_MS: u32 = 60_000;
 
+/// The percentage shown plus one, or 0 to start from a new measurement.
+static SHOWN: AtomicU32 = AtomicU32::new(0);
+static FULL: AtomicBool = AtomicBool::new(false);
+static MILLIVOLTS: AtomicU32 = AtomicU32::new(0);
+
+/// Measures the battery anew: with the screen off, much can have changed. In standby nothing
+/// saw whether the charger stayed in, so then the cell may not be full any more.
+pub fn restart_battery(standby: bool) {
+    SHOWN.store(0, Ordering::Relaxed);
+    MILLIVOLTS.store(0, Ordering::Relaxed);
+    if standby {
+        FULL.store(false, Ordering::Relaxed);
+    }
+}
+
 pub fn initialize_battery() -> Result<(), &'static str> {
     let rcc = unsafe { &*stm32h725::RCC::ptr() };
     let adc = unsafe { &*stm32h725::ADC1::ptr() };
@@ -105,7 +120,6 @@ pub fn battery_is_charging() -> bool {
 
 /// Voltage-based estimate using Omicron's battery percentage calculation.
 pub fn battery_percentage() -> Result<u8, &'static str> {
-    static SHOWN: AtomicU32 = AtomicU32::new(0);
     static CHANGED_MS: AtomicU32 = AtomicU32::new(0);
     let charging = battery_is_charging();
     let plugged = crate::usb::usb_powered();
@@ -147,7 +161,6 @@ pub fn battery_percentage() -> Result<u8, &'static str> {
 
 /// Whether the cell is full (at least 96 %) while the charger is plugged in.
 pub fn battery_is_full() -> bool {
-    static FULL: AtomicBool = AtomicBool::new(false);
     if !crate::usb::usb_powered() {
         FULL.store(false, Ordering::Relaxed);
         return false;
@@ -163,7 +176,6 @@ pub fn battery_is_full() -> bool {
 }
 
 fn average_millivolts() -> Result<u32, &'static str> {
-    static MILLIVOLTS: AtomicU32 = AtomicU32::new(0);
     static SAMPLED_MS: AtomicU32 = AtomicU32::new(0);
     // 1% is 6 mV, less than the ADC noise and the dips under load: average a reading a second.
     let now = (crate::micros() / 1000) as u32;
@@ -178,7 +190,7 @@ fn average_millivolts() -> Result<u32, &'static str> {
         SAMPLED_MS.store(now, Ordering::Relaxed);
     } else if now.wrapping_sub(SAMPLED_MS.load(Ordering::Relaxed)) >= 1000 {
         let sample = (battery_voltage()? * 1000.0) as u32;
-        average = (average * 7 + sample) / 8;
+        average = (average * 7 + sample + 4) / 8;
         MILLIVOLTS.store(average, Ordering::Relaxed);
         SAMPLED_MS.store(now, Ordering::Relaxed);
     }

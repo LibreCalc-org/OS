@@ -123,8 +123,9 @@ macro_rules! syscall_definitions {
             0x22 => fn display_wait_for_vblank() -> () {
                 n0120_hardware::wait_for_vblank().then_some(()).ok_or(Error::ETIMEDOUT)
             }
+            /// Microseconds since the calculator started, also counting while it is off.
             0x40 => fn uptime() -> u64 {
-                Ok(n0120_hardware::micros())
+                Ok(crate::keyboard::uptime())
             }
             0x31 => fn wait_event(keys: u64, timeout_us: u32) -> u64 {
                 Ok(crate::keyboard::wait_event(owner, next, keys, timeout_us))

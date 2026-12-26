@@ -10,6 +10,7 @@ use n0120_hardware::{
 
 static STATE: Mutex<Cell<(u64, bool, u8, bool, bool)>> = Mutex::new(Cell::new((0, false, 0, false, false)));
 static SCREEN: Mutex<RefCell<Option<Screen>>> = Mutex::new(RefCell::new(None));
+static STOPPED_US: Mutex<Cell<u64>> = Mutex::new(Cell::new(0)); // The timer stops in standby.
 
 const FORCE_CLOSE: u64 = 1 << Key::Shift as u8 | 1 << Key::Alpha as u8 | 1 << Key::Home as u8;
 const DIM_AFTER: u64 = 30_000_000;
@@ -67,6 +68,10 @@ fn with_screen<R>(change: impl FnOnce(&mut Screen) -> R) -> R {
 
 pub fn stay_awake() {
     with_screen(|screen| screen.awake = micros());
+}
+
+pub fn uptime() -> u64 {
+    micros() + cortex_m::interrupt::free(|cs| STOPPED_US.borrow(cs).get())
 }
 
 fn auto_off() -> Option<u64> {
@@ -132,10 +137,18 @@ fn standby() -> bool {
     if computer {
         crate::usb::disconnect();
     }
+    let (calendar, timer) = (n0120_hardware::calendar_us(), micros());
     let on = n0120_hardware::standby();
+    let passed = n0120_hardware::calendar_us().saturating_sub(calendar);
+    let stopped = passed.saturating_sub(micros() - timer);
+    cortex_m::interrupt::free(|cs| {
+        let total = STOPPED_US.borrow(cs);
+        total.set(total.get() + stopped);
+    });
     if computer {
         crate::usb::connect();
     }
+    n0120_hardware::restart_battery(true);
     crate::led::resume();
     on
 }
@@ -167,6 +180,7 @@ fn sleep() {
     wait_onoff_released();
     n0120_hardware::screen_off();
     while !light_led() && !standby() {}
+    n0120_hardware::restart_battery(false);
     let backlight = n0120_hardware::screen_on(level);
     wait_onoff_released();
     with_screen(|screen| {
