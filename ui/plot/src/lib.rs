@@ -78,19 +78,31 @@ impl Window {
 
     #[shared("librecalc_plot_window_zoom", Window)]
     pub fn zoom(&mut self, factor: f64, x: f64, y: f64) {
-        self.x_min = x + (self.x_min - x) * factor;
-        self.x_max = x + (self.x_max - x) * factor;
-        self.y_min = y + (self.y_min - y) * factor;
-        self.y_max = y + (self.y_max - y) * factor;
+        self.set(Window {
+            x_min: x + (self.x_min - x) * factor,
+            x_max: x + (self.x_max - x) * factor,
+            y_min: y + (self.y_min - y) * factor,
+            y_max: y + (self.y_max - y) * factor,
+        });
+    }
+
+    fn set(&mut self, next: Window) {
+        let apart =
+            |low: f64, high: f64| high - low > 1e-11 * libm::fabs(low).max(libm::fabs(high));
+        if next.is_valid() && apart(next.x_min, next.x_max) && apart(next.y_min, next.y_max) {
+            *self = next;
+        }
     }
 
     #[shared("librecalc_plot_window_pan", Window)]
     pub fn pan(&mut self, dx: f64, dy: f64) {
         let (w, h) = (self.x_max - self.x_min, self.y_max - self.y_min);
-        self.x_min += dx * w;
-        self.x_max += dx * w;
-        self.y_min += dy * h;
-        self.y_max += dy * h;
+        self.set(Window {
+            x_min: self.x_min + dx * w,
+            x_max: self.x_max + dx * w,
+            y_min: self.y_min + dy * h,
+            y_max: self.y_max + dy * h,
+        });
     }
 
     /// Fits y to these values, with a margin. Leaves it if there are no finite values; the
@@ -111,14 +123,12 @@ impl Window {
     }
 
     pub fn fit(&mut self, points: impl Iterator<Item = (f64, f64)> + Clone) {
-        let xs = points.clone().map(|p| p.0).filter(|v| v.is_finite());
-        let (low, high) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| {
-            (l.min(v), h.max(v))
-        });
-        if low.is_finite() {
-            (self.x_min, self.x_max) = padded(low, high);
+        if let Some(range) = extent(points.clone().map(|p| p.0)) {
+            (self.x_min, self.x_max) = range;
         }
-        self.fit_y(points.map(|p| p.1));
+        if let Some(range) = extent(points.map(|p| p.1)) {
+            (self.y_min, self.y_max) = range;
+        }
     }
 
     #[shared("librecalc_plot_window_navigate", Window)]
@@ -143,6 +153,15 @@ impl Window {
         }
         *self != before
     }
+}
+
+fn extent(values: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
+    let (low, high) = values
+        .filter(|v| v.is_finite())
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| {
+            (l.min(v), h.max(v))
+        });
+    low.is_finite().then(|| padded(low, high))
 }
 
 fn padded(low: f64, high: f64) -> (f64, f64) {
@@ -199,12 +218,35 @@ pub fn tick_label(value: f64, step: f64) -> String {
     } else {
         value
     };
-    let decimals = (-libm::floor(libm::log10(step))).clamp(0.0, 8.0) as usize;
-    if libm::fabs(value) >= 1e5 || (value != 0.0 && libm::fabs(value) < 1e-4) {
-        let text = alloc::format!("{:.1e}", Float(value));
-        return text.replace("e", "E").replace(".0E", "E");
+    let place = libm::floor(libm::log10(step) + 1e-9);
+    let decimals = (-place).clamp(0.0, 12.0) as usize;
+    if libm::fabs(value) >= 1e7 || (value != 0.0 && libm::fabs(value) < 1e-4) {
+        let digits = libm::floor(libm::log10(libm::fabs(value))) - place;
+        let digits = digits.clamp(0.0, 12.0) as usize;
+        let text = alloc::format!("{:.digits$e}", Float(value));
+        let (digits, power) = text.split_once('e').unwrap_or((&text, "0"));
+        let digits = match digits.contains('.') {
+            true => digits.trim_end_matches('0').trim_end_matches('.'),
+            false => digits,
+        };
+        return alloc::format!("{digits}E{power}");
     }
     alloc::format!("{:.decimals$}", Float(value))
+}
+
+/// The row of a curve where its domain ends, between a defined and an undefined x: a circle would
+/// otherwise stop short of the axis.
+fn domain_edge(row: &mut dyn FnMut(f64) -> Option<f64>, inside: f64, outside: f64) -> Option<f64> {
+    let (mut inside, mut outside) = (inside, outside);
+    for _ in 0..20 {
+        let middle = 0.5 * (inside + outside);
+        if row(middle).is_some() {
+            inside = middle;
+        } else {
+            outside = middle;
+        }
+    }
+    row(inside)
 }
 
 #[derive(Clone, Copy)]
@@ -489,13 +531,12 @@ impl Plot {
         let (w, h) = (self.width, self.height);
         let limit = f64::from(h) * 4.0;
         let window = self.window;
-        let row = |y: f64| -> Option<f64> {
-            y.is_finite()
-                .then(|| window.row(y, h).clamp(-limit, limit + f64::from(h)))
-        };
+        let row = |y: f64| Some(window.row(y, h)).filter(|row| row.is_finite());
+        let clamped = |row: f64| row.clamp(-limit, limit + f64::from(h));
         let half = (window.x_max - window.x_min) / f64::from(w) / 2.0;
         let mut runs = self.runs();
         let mut previous: Option<f64> = None;
+        let mut before = from;
         for column in 0..w {
             let x = window.x_at(f64::from(column), w);
             if x + half < from || x - half > to {
@@ -509,8 +550,9 @@ impl Plot {
                     // A jump across the whole view is a pole, unless the midpoint is between.
                     let connected = libm::fabs(c - p) <= f64::from(h) || {
                         let middle = row(f(x - half)).unwrap_or(f64::NAN);
-                        middle >= p.min(c) && middle <= p.max(c)
+                        middle > p.min(c) && middle < p.max(c)
                     };
+                    let (p, c) = (clamped(p), clamped(c));
                     if connected {
                         let mid = 0.5 * (p + c);
                         self.add_run(&mut runs, column - 1, p, mid);
@@ -519,10 +561,25 @@ impl Plot {
                         self.add_run(&mut runs, column, c, c);
                     }
                 }
-                (None, Some(c)) => self.add_run(&mut runs, column, c, c),
-                _ => {}
+                (None, Some(c)) => {
+                    let edge = domain_edge(&mut |x| row(f(x)), x.clamp(from, to), before)
+                        .filter(|edge| libm::fabs(edge - c) <= f64::from(h));
+                    self.add_run(&mut runs, column, clamped(edge.unwrap_or(c)), clamped(c));
+                }
+                (Some(p), None) => {
+                    let edge = domain_edge(&mut |x| row(f(x)), before, x.clamp(from, to))
+                        .filter(|edge| libm::fabs(edge - p) <= f64::from(h));
+                    self.add_run(
+                        &mut runs,
+                        column - 1,
+                        clamped(edge.unwrap_or(p)),
+                        clamped(p),
+                    );
+                }
+                (None, None) => {}
             }
             previous = current;
+            before = x.clamp(from, to);
         }
         self.push_runs(color, 255, runs, 2);
     }
