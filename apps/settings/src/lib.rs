@@ -473,7 +473,7 @@ fn main() -> u32 {
 
                     let bat_raw = librecalc_abi::battery().unwrap_or(0);
                     let bat_pct = bat_raw & 0xFF;
-                    let charging = (bat_raw >> 8) != 0;
+                    let charging = bat_raw >> 8 & 1 != 0;
                     let bat_str = if charging {
                         format!("{bat_pct}% +")
                     } else {

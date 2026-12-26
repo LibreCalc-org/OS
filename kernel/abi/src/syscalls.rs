@@ -152,12 +152,13 @@ macro_rules! syscall_definitions {
                 crate::led::set(color as u16);
                 Ok(())
             }
-            /// The percentage in the low byte, then bit 8 for charging.
+            /// The percentage in the low byte, then bit 8 for charging and bit 9 for plugged in.
             0x60 => fn battery() -> u32 {
                 let percent = n0120_hardware::battery_percentage().map_err(|_| Error::EIO)?;
                 let full = n0120_hardware::battery_is_full();
                 let charging = n0120_hardware::battery_is_charging() && !full;
-                Ok(u32::from(percent) | u32::from(charging) << 8)
+                let plugged = n0120_hardware::usb_powered();
+                Ok(u32::from(percent) | u32::from(charging) << 8 | u32::from(plugged) << 9)
             }
             0x61 => fn battery_millivolts() -> u32 {
                 let volts = n0120_hardware::battery_voltage().map_err(|_| Error::EIO)?;
