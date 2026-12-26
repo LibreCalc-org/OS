@@ -37,12 +37,15 @@ pub fn regions() -> [Range<u32>; 2] {
 }
 
 pub fn slot_b_firmware() -> Option<(&'static str, [u8; 8])> {
+    // Epsilon 25's firmware header is one `firmware_at` doesn't know, and installing over it
+    // must still ask.
     firmware_at(SLOT_B_START)
+        .or_else(|| crate::epsilon::userland().map(|userland| ("Epsilon", userland.version)))
 }
 
 pub fn list(headers: &mut [u32]) -> u32 {
     let mut count = 0;
-    for app in regions().into_iter().flat_map(apps) {
+    for app in readable().flat_map(apps) {
         if let Some(header) = headers.get_mut(count) {
             *header = app.address();
         }
@@ -51,17 +54,22 @@ pub fn list(headers: &mut [u32]) -> u32 {
     count as u32
 }
 
-pub fn region(app: &ExternalAppHeader) -> Range<u32> {
-    let address = app.address();
+/// Where apps are listed and run from: `regions`, and Epsilon's, which only Epsilon writes.
+fn readable() -> impl Iterator<Item = Range<u32>> {
     regions()
         .into_iter()
+        .chain(crate::epsilon::userland().map(|userland| userland.apps))
+}
+
+pub fn region(app: &ExternalAppHeader) -> Range<u32> {
+    let address = app.address();
+    readable()
         .find(|region| region.contains(&address))
         .unwrap_or(address..address)
 }
 
 pub fn find(address: u32) -> Option<&'static ExternalAppHeader> {
-    regions()
-        .into_iter()
+    readable()
         .flat_map(apps)
         .find(|app| app.address() == address)
 }
@@ -158,6 +166,9 @@ pub fn finish(owner: u32) -> Result<u32, Error> {
 pub fn delete(address: u32) -> Result<(), Error> {
     finish_erase()?;
     let app = find(address).ok_or(Error::EINVAL)?;
+    if crate::epsilon::userland_of(address).is_some() {
+        return Err(Error::EACCES);
+    }
     if crate::process::uses(address) {
         return Err(Error::EBUSY);
     }

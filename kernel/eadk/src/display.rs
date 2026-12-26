@@ -70,7 +70,7 @@ impl EadkRect {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_display_push_rect(rect: EadkRect, pixels: *const u16) {
+pub extern "C" fn eadk_display_push_rect(rect: EadkRect, pixels: *const u16) {
     if !pixels.is_null() {
         let pixels = unsafe { core::slice::from_raw_parts(pixels, rect.pixels()) };
         if rect.on_screen() {
@@ -84,7 +84,7 @@ extern "C" fn eadk_display_push_rect(rect: EadkRect, pixels: *const u16) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_display_push_rect_uniform(rect: EadkRect, color: u16) {
+pub extern "C" fn eadk_display_push_rect_uniform(rect: EadkRect, color: u16) {
     let (left, top) = (i32::from(rect.x), i32::from(rect.y));
     let (right, bottom) = (
         (left + i32::from(rect.width)).min(WIDTH),
@@ -102,7 +102,7 @@ extern "C" fn eadk_display_push_rect_uniform(rect: EadkRect, color: u16) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_display_pull_rect(rect: EadkRect, pixels: *mut u16) {
+pub extern "C" fn eadk_display_pull_rect(rect: EadkRect, pixels: *mut u16) {
     if !pixels.is_null() {
         let pixels = unsafe { core::slice::from_raw_parts_mut(pixels, rect.pixels()) };
         if rect.on_screen() {
@@ -116,12 +116,12 @@ extern "C" fn eadk_display_pull_rect(rect: EadkRect, pixels: *mut u16) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_display_wait_for_vblank() -> bool {
+pub extern "C" fn eadk_display_wait_for_vblank() -> bool {
     librecalc_abi::display_wait_for_vblank().is_ok()
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_display_draw_string(
+pub extern "C" fn eadk_display_draw_string(
     text: *const c_char,
     point: EadkPoint,
     large: bool,

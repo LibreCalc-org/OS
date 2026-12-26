@@ -70,7 +70,15 @@ extern "C" fn app_stack(psp: usize, exc_return: u32) -> usize {
 
 extern "C" fn app_call(stack_ptr: usize) -> usize {
     let frame = unsafe { &mut *process::frame(stack_ptr).cast::<ExceptionFrame>() };
-    let (owner, _) = process::current().expect("app SVC without a process");
+    let (owner, process) = process::current().expect("app SVC without a process");
+    // LibreCalc's own calls are `svc 0`; Epsilon's apps make numbered ones.
+    if crate::epsilon::userland_of(process.app.address()).is_some() {
+        let number = unsafe { ((frame.pc() - 2) as *const u8).read() };
+        if number != 0 {
+            crate::epsilon::system_call(frame);
+            return stack_ptr;
+        }
+    }
     call(frame, owner).unwrap_or(stack_ptr)
 }
 

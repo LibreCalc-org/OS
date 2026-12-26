@@ -38,7 +38,7 @@ fn scan() -> u64 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_keyboard_scan() -> u64 {
+pub extern "C" fn eadk_keyboard_scan() -> u64 {
     scan() & KEYS
 }
 
@@ -49,7 +49,7 @@ extern "C" fn eadk_usb_is_plugged() -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_event_get(timeout: *mut i32) -> u16 {
+pub extern "C" fn eadk_event_get(timeout: *mut i32) -> u16 {
     let timeout = unsafe { timeout.as_mut() };
     let deadline = timeout
         .as_ref()

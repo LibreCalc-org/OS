@@ -15,6 +15,7 @@ use n0120_hardware::{
     initialize_system, initialize_timer,
 };
 mod clipboard;
+mod epsilon;
 mod epsilon_storage;
 mod external_apps;
 mod flash;
