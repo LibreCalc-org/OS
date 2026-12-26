@@ -14,6 +14,41 @@ pub use ui::{ACCENTS, Accent, Align, DARK, Response, Theme, Ui, next_keys, run};
 pub use widgets::{Change, Tabs, external_apps, fit, wrap};
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+const LARGE: u8 = 3;
+
+impl Font {
+    fn at(self, size: u8) -> Self {
+        match (self, size) {
+            (Font::Small, 0) => Font::Tiny,
+            (Font::SmallStrong, 0) => Font::TinyStrong,
+            (Font::DisplayStrong | Font::Code | Font::CodeSmall, _) => self,
+            (Font::Medium | Font::Tiny | Font::TinyStrong, _) => self,
+            (_, 0 | 1) => self,
+            (_, 2) => Font::Medium,
+            _ => Font::Large,
+        }
+    }
+}
+
+#[cfg(any(not(target_os = "none"), feature = "shared-library"))]
+static LARGE_TEXT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(not(target_os = "none"), feature = "shared-library"))]
+fn data(font: Font) -> &'static FontData {
+    let font = match font {
+        Font::Small if large_text() => Font::Body,
+        Font::SmallStrong if large_text() => Font::BodyStrong,
+        Font::Tiny => Font::Small,
+        Font::TinyStrong => Font::SmallStrong,
+        _ => font,
+    };
+    &FONTS[font as usize]
+}
+
+pub fn enlarge(font: Font) -> Font {
+    if large_text() { font.at(LARGE) } else { font }
+}
+
 pub const fn app_icon(icon: Icon, color: u16) -> u32 {
     icon as u32 | (color as u32) << 16
 }
@@ -338,8 +373,16 @@ pub enum Shape {
 }
 
 library! {
+    fn large_text() -> bool {
+        LARGE_TEXT.load(core::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn set_large_text(on: bool) {
+        LARGE_TEXT.store(on, core::sync::atomic::Ordering::Relaxed)
+    }
+
     fn text_size(text: &str, font: Font) -> Rect {
-        let font = &FONTS[font as usize];
+        let font = data(font);
         let width = text.chars().map(|character| i16::from(glyph(font, character).advance)).sum();
         Rect { width, height: font.line_height.into(), ..Rect::default() }
     }
@@ -378,7 +421,7 @@ library! {
                     }
                 }
                 Shape::Text(ref text, font) => {
-                    let font = &FONTS[font as usize];
+                    let font = data(font);
                     let mut pen = i32::from(rect.x);
                     for character in text.chars() {
                         pen += canvas.glyph(font, glyph(font, character), pen, rect.y.into(), color);

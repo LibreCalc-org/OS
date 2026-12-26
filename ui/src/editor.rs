@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{Command, Font, Shape, Ui, text_size};
+use crate::{Command, Font, Shape, Ui, enlarge, text_size};
 use alloc::{string::String, vec, vec::Vec};
 use core::iter::Peekable;
 use core::ops::Range;
@@ -792,7 +792,7 @@ fn draw_selected(
     style: &Style,
     selection: Option<(usize, usize)>,
 ) -> Drawing {
-    let laid = lay(row, Font::Body, cursor, style, false, selection, 0);
+    let laid = lay(row, enlarge(Font::Body), cursor, style, false, selection, 0);
     let (width, height, caret) = (
         laid.width + 1,
         laid.above + laid.below,
@@ -810,7 +810,7 @@ fn draw_selected(
 /// before ≈, when one fits.
 #[shared("librecalc_editor_wrap")]
 pub fn wrap(row: &[Item], width: i16, style: &Style) -> Vec<Range<usize>> {
-    let stops = lay(row, Font::Body, None, style, false, None, 0).stops;
+    let stops = lay(row, enlarge(Font::Body), None, style, false, None, 0).stops;
     let mut lines = Vec::new();
     let mut start = 0;
     while start < row.len() || lines.is_empty() {
@@ -944,6 +944,11 @@ fn lay(
     base_offset: usize,
 ) -> Laid {
     let line = text_size("", font).height;
+    let script = if font == Font::Large {
+        Font::TitleStrong
+    } else {
+        Font::Small
+    };
     let mut laid = Laid {
         above: line / 2,
         below: line - line / 2,
@@ -1003,7 +1008,7 @@ fn lay(
                 // 2^3! is 2^(3!).
                 let font = if *c == '!' && matches!(previous, Some(Item::Node(Kind::Power, _))) {
                     y = raised;
-                    Font::Small
+                    script
                 } else {
                     font
                 };
@@ -1017,7 +1022,7 @@ fn lay(
             Item::Node(kind, boxes) => {
                 // Exponents and root indices are small.
                 let small = |slot| match kind {
-                    Kind::Power | Kind::Root if slot == 0 => Font::Small,
+                    Kind::Power | Kind::Root if slot == 0 => script,
                     _ => font,
                 };
                 let wrap = *kind == Kind::Fraction && next_wraps(row, index);

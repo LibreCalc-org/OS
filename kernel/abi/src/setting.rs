@@ -27,3 +27,5 @@ pub const TIME: &[u8] = b"settings/time";
 pub const AUTO_OFF: &[u8] = b"settings/auto_off";
 /// 1 = LED green while charging (default), 0 = off.
 pub const CHARGING_LED: &[u8] = b"settings/charging_led";
+pub const LARGE_TEXT: &[u8] = b"settings/large_text";
+pub const MAGNIFIER: &[u8] = b"settings/magnifier";

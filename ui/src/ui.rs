@@ -128,6 +128,36 @@ const PRESS_IN_US: u64 = 70_000;
 const PRESS_OUT_US: u64 = 160_000;
 const PRESS_PAD: i16 = 3;
 
+const ZOOMS: [i32; 6] = [256, 183, 151, 128, 102, 85];
+
+#[derive(Clone, Copy, Default)]
+struct Zoom {
+    x: i16,
+    y: i16,
+    level: usize,
+    moved: bool,
+    center: (i16, i16),
+    target: Rect,
+}
+
+impl Zoom {
+    fn seen(self, length: i16) -> i16 {
+        (i32::from(length) * ZOOMS[self.level] / 256) as i16
+    }
+
+    fn middle(self) -> (i16, i16) {
+        (self.x + self.seen(160), self.y + self.seen(120))
+    }
+
+    fn at(self, x: i16, y: i16) -> Self {
+        Zoom {
+            x: x.clamp(0, 320 - self.seen(320)),
+            y: y.clamp(0, 240 - self.seen(240)),
+            ..self
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Press {
     key: i32,
@@ -179,12 +209,14 @@ struct Element {
     overlay: Option<Align>,
     background: Option<u16>,
     radius: u16,
+    text: u8,
     color: u16,
     focusable: Option<usize>,
     focused: bool,
     ring: bool,
     /// Where the focus box goes, from the element's top left, when not around all of it.
     highlight: Option<Rect>,
+    look: Option<Rect>,
     end: usize,
     size: Rect,
 }
@@ -214,6 +246,13 @@ pub struct Ui {
     now: u64,
     animating: bool,
     repaint_at: u64,
+    large: u8,
+    zoom: Zoom,
+    zoom_key: Option<i32>,
+    zoom_follow: bool,
+    zoom_back: Option<Zoom>,
+    zoom_last: Option<i32>,
+    look: Option<Rect>,
     stale: bool,
     color: u16,
     pub focus: usize,
@@ -328,7 +367,15 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
         let light = librecalc_abi::setting(setting::THEME) == Ok(1);
         let index = librecalc_abi::setting(setting::ACCENT).unwrap_or(0) as usize % ACCENTS.len();
         ui.theme = with_accent(if light { LIGHT } else { DARK }, light, ACCENTS[index]);
+        let large = librecalc_abi::setting(setting::LARGE_TEXT) == Ok(1);
+        crate::set_large_text(large);
+        ui.large = if large { crate::LARGE } else { 0 };
+        if large {
+            ui.theme.focus_text = ui.theme.text;
+        }
         ui.now = librecalc_abi::uptime().unwrap_or(0);
+        ui.look = None;
+        ui.magnify();
         // Widgets take the keys they use, so remember whether this frame had any.
         let keys = ui.keys;
         (
@@ -401,8 +448,10 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
         let overlays: Vec<usize> = (0..ui.elements.len())
             .filter(|&index| ui.elements[index].overlay.is_some())
             .collect();
-        ui.measure(0);
-        overlays.iter().for_each(|&overlay| ui.measure(overlay));
+        ui.measure(0, SCREEN.width);
+        overlays
+            .iter()
+            .for_each(|&overlay| ui.measure(overlay, SCREEN.width));
         ui.targets.resize(ui.focusables, Default::default());
         ui.arrange(0, SCREEN);
 
@@ -442,6 +491,7 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
             ui.focused = None;
         }
         ui.focus_selector();
+        ui.follow_focus();
 
         let another = core::mem::replace(&mut ui.shown_id, ui.modal_id) != ui.modal_id;
         let (focus, range) = match (ui.modal.take(), ui.behind) {
@@ -477,7 +527,11 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
             (ui.focus, ui.keys) = (focus, 0);
             continue;
         }
-        match ui.entrance.take() {
+        let entrance = ui.entrance.take();
+        if entrance.is_some() && ui.zoom.level > 0 {
+            (ui.stale, ui.animating, ui.zoom_key) = (true, true, None);
+        }
+        match entrance.filter(|_| ui.zoom.level == 0) {
             Some(from) => {
                 let pending_focus = ui.pending_focus.take();
                 let focus = pending_focus
@@ -503,7 +557,7 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
                 if core::mem::take(&mut ui.stale) {
                     previous.clear();
                 }
-                render(&ui.commands, &previous)
+                render(&ui.commands, &previous, ui.zoom)
             }
         }
         core::mem::swap(&mut previous, &mut ui.commands);
@@ -548,23 +602,49 @@ pub fn next_keys(held: &mut u64, repeat: &mut (u64, u32), animating: bool, repai
 
 #[inline(never)]
 #[shared("librecalc_ui_render")]
-fn render(commands: &[Command], previous: &[Command]) {
+fn render(commands: &[Command], previous: &[Command], zoom: Zoom) {
     fn strip(commands: &[Command], top: i16) -> impl Iterator<Item = &Command> {
         commands.iter().filter(move |command| {
             command.rect.y - 2 < top + ROWS && top < command.rect.y + command.rect.height + 2
         })
     }
     let mut pixels = [0; 320 * ROWS as usize];
+    let step = ZOOMS[zoom.level];
+    let source = |top: i16| zoom.y + zoom.seen(top);
     let changed = (0..240)
         .step_by(ROWS as usize)
-        .filter(|&top| !strip(commands, top).eq(strip(previous, top)));
+        .filter(|&top| !strip(commands, source(top)).eq(strip(previous, source(top))));
     for (index, top) in changed.enumerate() {
         let rect = Rect {
             y: top,
             height: ROWS,
             ..SCREEN
         };
-        draw(commands, &mut pixels, rect);
+        if zoom.level > 0 {
+            let area = Rect {
+                x: zoom.x,
+                y: source(top),
+                width: (zoom.seen(320) + 1).min(320 - zoom.x),
+                height: ROWS.min(240 - source(top)),
+            };
+            let (width, height) = (area.width as usize, area.height as usize);
+            let mut small = [0; 230 * ROWS as usize];
+            draw(commands, &mut small[..width * height], area);
+            let start = i32::from(top) * step & 255;
+            for (index, pixel) in pixels.iter_mut().enumerate() {
+                let (x, y) = (index as i32 % 320 * step, start + index as i32 / 320 * step);
+                let near = |x: i32, y: i32| {
+                    small[(y as usize).min(height - 1) * width + (x as usize).min(width - 1)]
+                };
+                let row = |y: i32| {
+                    let (left, right) = (near(x >> 8, y), near((x >> 8) + 1, y));
+                    crate::mix(left, right, (x & 255) as u32)
+                };
+                *pixel = crate::mix(row(y >> 8), row((y >> 8) + 1), (y & 255) as u32);
+            }
+        } else {
+            draw(commands, &mut pixels, rect);
+        }
         if index == 0 {
             let _ = librecalc_abi::display_wait_for_vblank();
         }
@@ -875,6 +955,102 @@ impl Ui {
         }
     }
 
+    #[shared("librecalc_ui_magnify", Ui)]
+    fn magnify(&mut self) {
+        let shift = self.held(Key::ShiftOn);
+        let saved = librecalc_abi::setting(setting::MAGNIFIER).unwrap_or(0) as usize;
+        let mut level = saved.saturating_sub(1).min(ZOOMS.len() - 1);
+        for (key, next) in [
+            (Key::Plus, (level + 1).min(ZOOMS.len() - 1)),
+            (Key::Minus, level.saturating_sub(1)),
+        ] {
+            if shift && saved > 0 && key.is_pressed(self.keys) {
+                self.keys &= !(1 << key as u8);
+                level = next;
+                let saved = librecalc_abi::set_setting(setting::MAGNIFIER, level as u32 + 1);
+                crate::shared::saved(saved);
+            }
+        }
+        let before = core::mem::replace(&mut self.zoom.level, level);
+        if level != before {
+            if level == 0 {
+                self.zoom_last = self.zoom_key;
+            }
+            if before == 0 {
+                self.zoom_key = None;
+            }
+            self.look_again();
+        }
+        for (key, dx, dy) in [
+            (Key::Left, -1, 0),
+            (Key::Right, 1, 0),
+            (Key::Up, 0, -1),
+            (Key::Down, 0, 1),
+        ] {
+            if shift && level > 0 && key.is_pressed(self.keys) {
+                self.keys &= !(1 << key as u8);
+                let (x, y) = (self.zoom.seen(160), self.zoom.seen(120));
+                self.look_at(self.zoom.x + dx * x, self.zoom.y + dy * y);
+                self.zoom.moved = true;
+                self.zoom.center = self.zoom.middle();
+            }
+        }
+        if self.keys != 0 {
+            self.zoom_follow = self.keys & 0b1111 != 0;
+        }
+    }
+
+    fn look_at(&mut self, x: i16, y: i16) {
+        self.zoom = self.zoom.at(x, y);
+        self.stale = true;
+    }
+
+    fn look_again(&mut self) {
+        if self.zoom.moved {
+            let (x, y) = self.zoom.center;
+            self.look_at(x - self.zoom.seen(160), y - self.zoom.seen(120));
+        } else {
+            self.aim(self.zoom.target);
+        }
+    }
+
+    fn aim(&mut self, to: Rect) {
+        let (width, height) = (self.zoom.seen(320), self.zoom.seen(240));
+        let x = if to.width > width {
+            to.x - 4
+        } else {
+            to.x + (to.width - width) / 2
+        };
+        (self.zoom.moved, self.zoom.target) = (false, to);
+        self.look_at(x, to.y + (to.height - height) / 2);
+    }
+
+    fn follow_focus(&mut self) {
+        if self.zoom.level == 0 {
+            return;
+        }
+        let menu = self.behind.is_some();
+        if menu && self.zoom_back.is_none() {
+            (self.zoom_back, self.zoom_key) = (Some(self.zoom), None);
+        } else if let Some(back) = self.zoom_back.take_if(|_| !menu) {
+            let level = self.zoom.level;
+            self.zoom = Zoom { level, ..back };
+            self.look_again();
+            self.zoom_key = self.last_focus_key;
+        }
+        if self.last_focus_key.is_none() || self.zoom_key == self.last_focus_key {
+            return;
+        }
+        let first = !menu && self.zoom_key.is_none();
+        self.zoom_key = self.last_focus_key.filter(|_| !menu || !self.animating);
+        if first && self.zoom_last.take() == self.zoom_key {
+            self.look_again();
+        } else if first || menu || self.zoom_follow {
+            let look = self.look.filter(|_| first);
+            self.aim(look.unwrap_or(self.highlight.to));
+        }
+    }
+
     pub fn column(&mut self) -> Node<'_> {
         self.push(Kind::Column)
     }
@@ -1045,7 +1221,7 @@ impl Ui {
         (self.focus, self.motion, self.chosen) = (focus, 0, true);
         // A dialog that just closed gives this focus back, not the one from before it.
         self.behind = self.behind.map(|_| focus);
-        self.math_input = None;
+        (self.math_input, self.zoom_key, self.zoom_last) = (None, None, None);
         self.scrolls.clear();
         self.motions.clear();
     }
@@ -1092,13 +1268,22 @@ impl Node<'_> {
         &mut self.ui.elements[self.index]
     }
 
+    fn compact(&self, space: i16) -> i16 {
+        let fixed = self.ui.elements[self.index].min.1 > 0;
+        if self.ui.large > 0 && !fixed {
+            space / 2
+        } else {
+            space
+        }
+    }
+
     pub fn gap(mut self, gap: i16) -> Self {
-        self.element().gap = gap;
+        self.element().gap = self.compact(gap);
         self
     }
 
     pub fn padding(mut self, x: i16, y: i16) -> Self {
-        self.element().padding = (x, y);
+        self.element().padding = (self.compact(x), self.compact(y));
         self
     }
 
@@ -1140,6 +1325,11 @@ impl Node<'_> {
     /// Puts the focus box on `rect`, from the top left of this element, as on one part of it.
     pub fn highlight(mut self, rect: Rect) -> Self {
         self.element().highlight = Some(rect);
+        self
+    }
+
+    pub fn look(mut self, rect: Rect) -> Self {
+        self.element().look = Some(rect);
         self
     }
 
@@ -1219,9 +1409,50 @@ impl Ui {
     }
 
     #[shared("librecalc_ui_measure", Ui)]
-    fn measure(&mut self, index: usize) {
+    fn measure(&mut self, index: usize, mut room: i16) {
         let children = self.children(index);
-        children.iter().for_each(|&child| self.measure(child));
+        let large = self.large;
+        let element = &self.elements[index];
+        if element.min.0 > 0 && element.overlay.is_none() {
+            room = room.min(element.min.0);
+        }
+        room -= 2 * element.padding.0;
+        if let Kind::Grid(columns) = element.kind {
+            room = (room - (columns - 1) * element.gap) / columns;
+        }
+        let height = element.min.1 - 2 * element.padding.1;
+        let line = |size| text_size("", Font::Small.at(size)).height;
+        while element.min.1 > 0 && self.large > 0 && height < line(self.large) {
+            self.large -= 1;
+        }
+        for &child in &children {
+            self.measure(child, room);
+        }
+        let size = self.large;
+        if size > 0 && matches!(self.elements[index].kind, Kind::Row) {
+            let is_icon = |&child: &usize| matches!(self.elements[child].kind, Kind::Icon(..));
+            let icons = usize::from(children.first().is_some_and(is_icon));
+            let is_text = |&child: &usize| matches!(self.elements[child].kind, Kind::Text(..));
+            let label = children.get(icons).is_some_and(is_text);
+            let label = if label { icons + 1 } else { 0 };
+            for (smaller, first) in [(2, label), (1, label), (0, label), (2, 0), (1, 0), (0, 0)] {
+                let widths = children.iter().map(|&child| self.elements[child].size.width);
+                let gaps = self.elements[index].gap * (children.len() as i16 - 1).max(0);
+                if widths.sum::<i16>() + gaps <= room {
+                    break;
+                }
+                self.large = smaller.min(size);
+                for &child in &children[first..] {
+                    self.measure(child, room);
+                }
+            }
+            self.large = size;
+        }
+        if let Kind::Text(ref text, font) = self.elements[index].kind {
+            let fits = |&size: &u8| text_size(text, font.at(size)).width <= room;
+            self.elements[index].text = (1..=size).rev().find(fits).unwrap_or(0);
+        }
+        self.large = large;
         let element = &self.elements[index];
         let gaps = |count: usize| element.gap * (count as i16 - 1).max(0);
         let column = matches!(element.kind, Kind::Column);
@@ -1235,7 +1466,7 @@ impl Ui {
                 height: drawing.height,
                 ..Rect::default()
             },
-            Kind::Text(ref text, font) => text_size(text, font),
+            Kind::Text(ref text, font) => text_size(text, font.at(element.text)),
             Kind::Icon(_, size) => Rect {
                 width: size,
                 height: size,
@@ -1294,13 +1525,22 @@ impl Ui {
             scroll,
             background,
             radius,
+            text: size,
             color,
             focusable,
             focused,
             ring,
             highlight,
+            look,
             ..
         } = self.elements[index];
+        if let Some(inside) = look {
+            self.look = Some(Rect {
+                x: rect.x + inside.x,
+                y: rect.y + inside.y,
+                ..inside
+            });
+        }
         let mut draw = |rect, color, shape| {
             self.commands.push(Command {
                 rect,
@@ -1327,7 +1567,9 @@ impl Ui {
             self.focused = Some((target, radius, key, ring));
         }
         match *kind {
-            Kind::Text(ref text, font) => draw(rect, color, Shape::Text(text.clone(), font)),
+            Kind::Text(ref text, font) => {
+                draw(rect, color, Shape::Text(text.clone(), font.at(size)))
+            }
             Kind::Icon(icon, size) => draw(
                 Rect {
                     width: size,

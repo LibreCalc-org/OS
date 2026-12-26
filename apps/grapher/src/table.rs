@@ -8,8 +8,11 @@ use librecalc_i18n::Lang;
 use librecalc_numeric::format as show;
 use n0120_hardware::keyboard::Key;
 
-const ROWS: usize = 8;
 const ROW_HEIGHT: i16 = 18;
+
+fn rows() -> usize {
+    if graphite_ui::large_text() { 7 } else { 8 }
+}
 const COLUMNS: usize = 3;
 const CELL: i16 = 80;
 const ROOM: i16 = CELL - 10;
@@ -84,7 +87,7 @@ impl Table {
         }
         if ui.take(Key::Down) {
             match self.row {
-                row if row + 1 == ROWS => self.first += 1,
+                row if row + 1 == rows() => self.first += 1,
                 _ => self.row += 1,
             }
         }
@@ -150,7 +153,7 @@ impl Table {
                     );
                 }
             });
-        for row in 0..ROWS {
+        for row in 0..rows() {
             let x = self.start + (self.first + row as i64) as f64 * self.step;
             let x = if libm::fabs(x) < 1e-9 * libm::fabs(self.step) {
                 0.0

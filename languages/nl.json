@@ -373,6 +373,8 @@
     "result_format": "Resultaatnotatie",
     "precision": "Sign. cijfers",
     "light_theme": "Licht thema",
+    "large_text": "Grote tekst",
+    "magnifier": "Vergrootglas (SHIFT +/−)",
     "accent": "Accentkleur",
     "accents": ["Blauw", "Violet", "Groen", "Oranje", "Roze"],
     "brightness": "Helderheid",

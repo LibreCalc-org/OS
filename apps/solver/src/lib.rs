@@ -10,7 +10,7 @@ mod saved;
 use algebra::{System, complex_text};
 use alloc::{format, string::String, vec::Vec};
 use graphite_plot::{CURVES, Plot, Window};
-use graphite_ui::{Align, Font, Icon, Ui, color::*, shared, text_size, wrap};
+use graphite_ui::{Align, Font, Icon, Ui, color::*, enlarge, shared, text_size, wrap};
 use librecalc_i18n::Lang;
 use librecalc_numeric::{Angle, Error, Expr, Names, format, parse};
 use n0120_hardware::keyboard::Key;
@@ -672,8 +672,8 @@ impl App {
                         .show(|ui| {
                             ui.text(&row.label).color(theme.secondary);
                             ui.spacer();
-                            let room = 260 - text_size(&row.label, Font::Body).width;
-                            if text_size(&row.value, Font::BodyStrong).width <= room {
+                            let room = 260 - text_size(&row.label, enlarge(Font::Body)).width;
+                            if text_size(&row.value, enlarge(Font::BodyStrong)).width <= room {
                                 ui.text(&row.value).font(Font::BodyStrong);
                                 return;
                             }

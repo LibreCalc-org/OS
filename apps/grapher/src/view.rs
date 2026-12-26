@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::functions::Problem;
-use crate::graph::{HEIGHT, WIDTH};
+use crate::graph::{HEIGHT, WIDTH, roomy};
 use crate::problem_text;
 use crate::space::{ENTRIES, Entry, Kind, N, POINTS, Scene, classify, entry_color, sin_cos};
 use alloc::{format, rc::Rc, string::String, vec::Vec};
@@ -248,9 +248,10 @@ fn project(scene: &Scene, camera: &Camera, frame_color: u16) -> Picture {
 }
 
 fn label(plot: &mut Plot, text: &str, y: i16, color: u16) -> i16 {
-    let size = text_size(text, Font::Small);
+    let font = roomy(&[text]);
+    let size = text_size(text, font);
     plot.rect(Rect { x: 6, y, ..size }, plot.colors.background, 255);
-    plot.text_at(text, 6, y, Font::Small, color);
+    plot.text_at(text, 6, y, font, color);
     size.height
 }
 
@@ -511,7 +512,7 @@ impl View {
                 show(scene.min_z, 3),
                 show(scene.max_z, 3)
             );
-            let y = HEIGHT - text_size(&text, Font::Small).height;
+            let y = HEIGHT - text_size(&text, roomy(&[&text])).height;
             label(&mut plot, &text, y, theme.secondary);
         }
         ui.shapes(WIDTH, HEIGHT, plot.finish());
