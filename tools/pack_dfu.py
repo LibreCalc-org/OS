@@ -11,8 +11,13 @@ from pathlib import Path
 # storage survives updates.
 FIRMWARE_CAPACITY = 4 * 1024 * 1024 - 256 * 1024
 
+# USB product ids: dfu-util refuses a file made for another device. Only the ROM can write the
+# internal flash.
+ROM_DFU = 0xDF11
+LIBRECALC_DFU = 0xA291
 
-def build_dfu(pairs, dest: Path):
+
+def build_dfu(pairs, dest: Path, product=LIBRECALC_DFU):
     elements = b""
     for address, data in pairs:
         data = data if isinstance(data, bytes) else data.read_bytes()
@@ -30,7 +35,7 @@ def build_dfu(pairs, dest: Path):
         + elements
     )
     image = struct.pack("<5sBIB", b"DfuSe", 1, 11 + len(target), 1) + target
-    image += struct.pack("<HHHH3sB", 0, 0xA291, 0x0483, 0x011A, b"UFD", 16)
+    image += struct.pack("<HHHH3sB", 0, product, 0x0483, 0x011A, b"UFD", 16)
     dest.write_bytes(image + struct.pack("<I", zlib.crc32(image) ^ 0xFFFFFFFF))
 
 
@@ -50,7 +55,8 @@ def main():
         ext_pairs = [(0x90000000, firmware[0])]
         build_dfu(ext_pairs, output.with_name(output.stem + "-firmware.dfu"))
 
-    build_dfu([(0x08000000, bootloader), (0x0807FC00, trampoline), *ext_pairs], output)
+    pairs = [(0x08000000, bootloader), (0x0807FC00, trampoline), *ext_pairs]
+    build_dfu(pairs, output, ROM_DFU)
 
 
 if __name__ == "__main__":
