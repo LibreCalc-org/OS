@@ -66,7 +66,10 @@ pub fn classify(text: &str, angle: Angle) -> Result<Entry, Option<Problem>> {
         constant: Some(&shared),
         ..Names::default()
     };
-    let compile = |text: &str| parse(text, &names, angle).map_err(Problem::of);
+    let compile = |text: &str| {
+        let text = graphite_ui::shared::expand(text);
+        parse(&text, &names, angle).map_err(Problem::of)
+    };
     if text.starts_with("rev(") {
         let arguments = arguments(&text);
         let Some([body, variable, a, b]) = arguments.as_deref() else {

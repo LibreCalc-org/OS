@@ -715,6 +715,137 @@ enum Named {
     Call(usize),
 }
 
+const ALGEBRA: &[&str] = &[
+    "Im",
+    "Re",
+    "adj",
+    "arccosh",
+    "arcsinh",
+    "arctanh",
+    "arg",
+    "binomial",
+    "ceiling",
+    "conj",
+    "cross",
+    "d",
+    "defint",
+    "denominator",
+    "deriv",
+    "derivn",
+    "det",
+    "diff",
+    "dim",
+    "dot",
+    "eigenval",
+    "eigenvals",
+    "erf",
+    "erfc",
+    "expand",
+    "factor",
+    "float",
+    "hadamard",
+    "im",
+    "imag",
+    "integral",
+    "inv",
+    "lgamma",
+    "lim",
+    "mag",
+    "minor",
+    "nroots",
+    "numerator",
+    "polar",
+    "prod",
+    "product",
+    "rationalize",
+    "re",
+    "real",
+    "rect",
+    "rev",
+    "roots",
+    "sgn",
+    "simplify",
+    "solve",
+    "subst",
+    "substitute",
+    "sum",
+    "tangent",
+    "tangente",
+    "taylor",
+    "tgamma",
+    "trace",
+    "transpose",
+    "unit",
+    "zero",
+];
+
+const EXPANDED: usize = 2000;
+
+fn next_name(text: &str) -> (&str, bool) {
+    let end = text
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(text.len());
+    let run = &text[..end];
+    let known = || {
+        FUNCS1.iter().any(|(name, _)| *name == run)
+            || FUNCS2.iter().any(|(name, _)| *name == run)
+            || ALGEBRA.contains(&run)
+    };
+    if text[end..].starts_with('(') && known() {
+        return (run, true);
+    }
+    let constant = ["Ans", "ans", "pi", "PI"];
+    let constant = constant.into_iter().find(|name| text.starts_with(name));
+    (&text[..constant.map_or(1, str::len)], constant.is_some())
+}
+
+fn closing(text: &str) -> Option<usize> {
+    let mut depth = 0;
+    text.char_indices().find_map(|(at, c)| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        (depth == 0).then_some(at)
+    })
+}
+
+#[shared("librecalc_expr_expand")]
+pub fn expand(text: &str, body: &dyn Fn(&str) -> Option<String>) -> String {
+    expand_in(text, None, body, 0).unwrap_or_else(|| text.into())
+}
+
+fn expand_in(
+    text: &str,
+    x: Option<&str>,
+    body: &dyn Fn(&str) -> Option<String>,
+    depth: u32,
+) -> Option<String> {
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(c) = rest.chars().next() {
+        if out.len() > EXPANDED {
+            return None;
+        }
+        if !c.is_ascii_alphabetic() {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        }
+        let (name, whole) = next_name(rest);
+        rest = &rest[name.len()..];
+        let called = !whole && rest.starts_with('(');
+        if let Some(function) = called.then(|| body(name)).flatten() {
+            let end = closing(rest).filter(|_| depth < 8)?;
+            let argument = expand_in(&rest[1..end], x, body, depth + 1)?;
+            let value = expand_in(&function, Some(&argument), body, depth + 1)?;
+            out.extend(["(", &value, ")"]);
+            rest = &rest[end + 1..];
+        } else if let Some(x) = x.filter(|_| name == "x") {
+            out.extend(["(", x, ")"]);
+        } else {
+            out.push_str(name);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -826,5 +957,24 @@ mod tests {
         assert_eq!(eval("√(x)^2", 5.0).round(), 5.0);
         assert!(close(eval("x^(2/3)", -8.0), 4.0) && close(eval("x^(3/5)", -32.0), -8.0));
         assert!(eval("x^0.6667", -8.0).is_nan() && eval("x^0.5", -8.0).is_nan());
+    }
+
+    #[test]
+    fn expands_stored_functions() {
+        let body = |name: &str| match name {
+            "f" => Some("2x".into()),
+            "g" => Some("exp(x)+f(x)".into()),
+            "h" => Some("h(x)+1".into()),
+            _ => None,
+        };
+        let expand = |text| expand(text, &body);
+        assert_eq!(expand("f(3)+1"), "(2(3))+1");
+        assert_eq!(expand("xf(x+1)"), "x(2(x+1))");
+        assert_eq!(expand("g(2)"), "(exp((2))+(2((2))))");
+        assert_eq!(expand("exp(1)+sinh(2)+erf(x)"), "exp(1)+sinh(2)+erf(x)");
+        assert_eq!(expand("p(2)+f"), "p(2)+f");
+        assert_eq!(expand("h(1)"), "h(1)");
+        assert_eq!(expand("f(3"), "f(3");
+        assert_eq!(expand("f(f(1))-2E3"), "(2((2(1))))-2E3");
     }
 }

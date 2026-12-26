@@ -24,11 +24,10 @@ pub enum Kind {
     AtMost,
     Between,
     AtLeast,
-    Inverse,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::AtMost, Kind::Between, Kind::AtLeast, Kind::Inverse];
+    pub const ALL: [Kind; 3] = [Kind::AtMost, Kind::Between, Kind::AtLeast];
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -358,7 +357,42 @@ impl Distribution {
                 (self.above(before) - self.above(b)).max(0.0)
             }
             Kind::Between => (self.cdf(b) - self.cdf(before)).max(0.0),
-            Kind::Inverse => f64::NAN,
+        }
+    }
+
+    pub fn lower(&self, b: f64, p: f64) -> f64 {
+        let below = self.cdf(b) - p;
+        if below < -1e-12 {
+            return f64::NAN;
+        }
+        if below <= 1e-12 {
+            return self.support().0;
+        }
+        let before = self.quantile(below);
+        if self.law.discrete() && self.cdf(before) <= below + 1e-12 {
+            before + 1.0
+        } else {
+            before
+        }
+    }
+
+    pub fn bound(&self, kind: Kind, a: f64, p: f64) -> f64 {
+        let discrete = self.law.discrete();
+        match kind {
+            Kind::AtMost => self.quantile(p),
+            Kind::AtLeast => {
+                let bound = self.quantile(1.0 - p);
+                let next = bound + 1.0;
+                if discrete && self.probability(kind, next, 0.0) >= p - 1e-12 {
+                    next
+                } else {
+                    bound
+                }
+            }
+            Kind::Between => {
+                let before = if discrete { libm::ceil(a) - 1.0 } else { a };
+                self.quantile(self.cdf(before) + p)
+            }
         }
     }
 }
@@ -521,6 +555,40 @@ mod tests {
             1e17,
             1e-12
         ));
+    }
+
+    #[test]
+    fn bounds_from_a_probability() {
+        let normal = law(Law::Normal, 0.0, 1.0);
+        for (kind, a) in [
+            (Kind::AtMost, 0.0),
+            (Kind::Between, -1.0),
+            (Kind::AtLeast, 0.0),
+        ] {
+            let bound = normal.bound(kind, a, 0.3);
+            let p = match kind {
+                Kind::Between => normal.probability(kind, a, bound),
+                _ => normal.probability(kind, bound, 0.0),
+            };
+            assert!(close(p, 0.3, 1e-9));
+        }
+        assert!(normal.bound(Kind::Between, 0.0, 0.7).is_nan());
+        let lower = normal.lower(1.0, 0.5);
+        assert!(close(
+            normal.probability(Kind::Between, lower, 1.0),
+            0.5,
+            1e-9
+        ));
+        assert!(normal.lower(0.0, 0.7).is_nan());
+        assert_eq!(normal.lower(0.0, 0.5), f64::NEG_INFINITY);
+        let binomial = law(Law::Binomial, 10.0, 0.5);
+        for k in 1..=9 {
+            let k = f64::from(k);
+            let p = binomial.probability(Kind::AtLeast, k, 0.0);
+            assert_eq!(binomial.bound(Kind::AtLeast, 0.0, p), k);
+            let p = binomial.probability(Kind::Between, k, 9.0);
+            assert_eq!(binomial.lower(9.0, p), k);
+        }
     }
 
     #[test]

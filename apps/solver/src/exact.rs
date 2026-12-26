@@ -96,20 +96,12 @@ fn gcd(mut a: i128, mut b: i128) -> i128 {
     a
 }
 
-pub fn linear(rows: &[Vec<&str>], unknowns: &[&str]) -> Option<String> {
-    if rows.iter().flatten().any(|text| mentions(text, unknowns)) {
-        return None;
-    }
-    let equations: Vec<String> = rows
+pub fn system(equations: &[&str], unknowns: &[&str]) -> Option<String> {
+    let equations: Vec<String> = equations
         .iter()
-        .map(|row| {
-            let (rhs, coefficients) = row.split_last().unwrap_or((&"", &[]));
-            let left: Vec<String> = coefficients
-                .iter()
-                .zip(unknowns)
-                .map(|(text, x)| format!("{}*{x}", term(text)))
-                .collect();
-            format!("{}={}", left.join("+"), term(rhs))
+        .map(|text| match text.contains('=') {
+            true => decimals_as_fractions(text),
+            false => format!("{}=0", decimals_as_fractions(text)),
         })
         .collect();
     let text = eval(&format!(
@@ -117,6 +109,11 @@ pub fn linear(rows: &[Vec<&str>], unknowns: &[&str]) -> Option<String> {
         equations.join(","),
         unknowns.join(",")
     ))?;
+    if unknowns.len() == 1 {
+        let several = text.starts_with('(') && values(&text).len() > 1;
+        let useful = is_exact(&text) && !is_integer(&text) && !several;
+        return useful.then(|| format!("{} = {text}", unknowns[0]));
+    }
     let values: Vec<&str> = text
         .split(", ")
         .zip(unknowns)

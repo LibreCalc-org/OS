@@ -5,12 +5,13 @@ extern crate alloc;
 
 mod functions;
 mod graph;
+mod implicit;
 mod saved;
 mod space;
 mod table;
 mod view;
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{string::String, vec::Vec};
 use functions::{Functions, NAMES, Problem};
 use graph::Graph;
 use graphite_plot::CURVES;
@@ -44,6 +45,7 @@ struct App {
     space: View,
     space_changed: bool,
     row: usize,
+    editing: Option<usize>,
     row_menu: Option<usize>,
     angle: Angle,
     changed_at: Option<u64>,
@@ -70,6 +72,7 @@ fn main() -> u32 {
         space: View::new(texts, camera, angle),
         space_changed: false,
         row: 0,
+        editing: None,
         row_menu: None,
         angle,
         changed_at: None,
@@ -78,6 +81,31 @@ fn main() -> u32 {
 }
 
 impl App {
+    fn rows(&self) -> Vec<usize> {
+        let items = &self.functions.items;
+        (0..NAMES.len())
+            .filter(|&index| !items[index].text.is_empty() || self.editing == Some(index))
+            .collect()
+    }
+
+    fn unused(&self) -> Option<usize> {
+        let mut items = self.functions.items.iter();
+        let blank = self
+            .editing
+            .is_some_and(|at| self.functions.items[at].text.is_empty());
+        items
+            .position(|item| item.text.is_empty())
+            .filter(|_| !blank)
+    }
+
+    fn edit(&mut self, ui: &mut Ui, index: usize) {
+        self.editing = Some(index);
+        self.row = self.rows().iter().position(|&at| at == index).unwrap_or(0);
+        if ui.focus != self.row {
+            ui.set_focus(self.row);
+        }
+    }
+
     fn save(&mut self) {
         let saved = Saved {
             functions: self
@@ -157,6 +185,9 @@ fn frame(ui: &mut Ui, app: &mut App) {
             ("Back", "grapher.quit"),
         ]
         .into(),
+        FUNCTIONS if app.editing.is_none() => {
+            [("OK", "grapher.new"), ("Back", "grapher.back_tabs")].into()
+        }
         FUNCTIONS => [
             ("OK", "grapher.options"),
             ("EXE", "grapher.next"),
@@ -175,6 +206,10 @@ fn frame(ui: &mut Ui, app: &mut App) {
 
     app.graph.menus(ui, &app.functions, app.angle, &mut changed);
     app.table.menu(ui, &mut changed);
+    let mut moved = false;
+    app.space.menus(ui, &mut moved);
+    app.space_changed |= moved;
+    changed |= moved;
     row_menu(ui, app, &mut changed);
 
     let now = librecalc_abi::uptime().unwrap_or(0);
@@ -195,15 +230,32 @@ fn functions_keys(ui: &mut Ui, app: &mut App) -> bool {
     if app.row_menu.is_some() {
         return false;
     }
-    app.row = ui.focus.min(NAMES.len() - 1);
+    let rows = app.rows();
+    app.row = ui.focus.min(rows.len());
     if ui.take(Key::Back) || (app.row == 0 && ui.take(Key::Up)) {
+        app.editing = None;
         return true;
     }
-    if ui.take(Key::OK) {
-        app.row_menu = Some(app.row);
-    } else if ui.take(Key::EXE) && app.row + 1 < NAMES.len() {
-        app.row += 1;
-        ui.set_focus(app.row);
+    match rows.get(app.row) {
+        Some(&index) => {
+            if app.editing != Some(index) {
+                app.edit(ui, index);
+            }
+            let filled = !app.functions.items[index].text.is_empty();
+            if ui.take(Key::OK) && filled {
+                app.row_menu = Some(index);
+            } else if ui.take(Key::EXE) && filled {
+                app.row += 1;
+                ui.set_focus(app.row);
+            }
+        }
+        None => {
+            app.editing = None;
+            let start = ui.take(Key::OK) || ui.take(Key::EXE) || ui.typing();
+            if let Some(index) = app.unused().filter(|_| start) {
+                app.edit(ui, index);
+            }
+        }
     }
     false
 }
@@ -223,6 +275,7 @@ fn functions_screen(ui: &mut Ui, app: &mut App, changed: &mut bool) {
     let s = Lang::current();
     let theme = ui.theme;
     let mut edited = None;
+    let (rows, unused) = (app.rows(), app.unused());
     let functions = &app.functions;
     ui.column()
         .scroll()
@@ -230,17 +283,14 @@ fn functions_screen(ui: &mut Ui, app: &mut App, changed: &mut bool) {
         .padding(10, 4)
         .gap(4)
         .show(|ui| {
-            for (index, item) in functions.items.iter().enumerate() {
-                let label = format!("{}(x)=", NAMES[index]);
-                let swatch = if functions.plotted(index) {
-                    CURVES[index]
-                } else {
-                    theme.track
-                };
+            for index in rows {
+                let (item, label) = (&functions.items[index], functions.label(index));
+                let shown = functions.plotted(index) || functions.curve(index).is_some();
+                let swatch = if shown { CURVES[index] } else { theme.track };
                 ui.row().gap(8).align(Align::Center).show(|ui| {
                     ui.column().width(4).height(24).radius(2).background(swatch);
                     ui.column().grow(1).gap(2).show(|ui| {
-                        ui.math_field(&label, s.t("grapher.empty"), &item.text)
+                        ui.math_field(&label, "", &item.text)
                             .on_change(|text| edited = Some((index, text)));
                         if let Some(problem) = &item.problem {
                             ui.text(&problem_text(problem))
@@ -252,6 +302,22 @@ fn functions_screen(ui: &mut Ui, app: &mut App, changed: &mut bool) {
                                 .color(theme.secondary);
                         }
                     });
+                });
+            }
+            if unused.is_some() {
+                ui.row().gap(8).align(Align::Center).show(|ui| {
+                    ui.column()
+                        .width(4)
+                        .height(24)
+                        .radius(2)
+                        .background(theme.track);
+                    ui.row()
+                        .focusable()
+                        .background(theme.surface)
+                        .radius(10)
+                        .padding(10, 8)
+                        .grow(1)
+                        .show(|ui| _ = ui.text(s.t("grapher.new")).color(theme.secondary));
                 });
             }
         });
@@ -273,14 +339,17 @@ fn row_menu(ui: &mut Ui, app: &mut App, changed: &mut bool) {
     let shown = item.problem.is_none() && !item.text.is_empty();
     let items = [s.t("grapher.see_graph"), toggle, s.t("grapher.clear")];
     let items = &items[usize::from(!shown)..];
-    let title = format!("{}(x)", NAMES[index]);
+    let title = app.functions.title(index);
     let Some(picked) = picker(ui, &title, items, 1) else {
         return;
     };
     app.row_menu = None;
     match picked.map(|picked| picked + usize::from(!shown)) {
         Some(1) => app.functions.toggle(index),
-        Some(2) => app.functions.set_text(index, String::new()),
+        Some(2) => {
+            app.functions.set_text(index, String::new());
+            app.editing = None;
+        }
         Some(_) => {
             if !app.functions.items[index].visible {
                 app.functions.toggle(index);

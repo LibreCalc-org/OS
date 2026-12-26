@@ -4,7 +4,7 @@
 extern crate alloc;
 
 use alloc::{string::String, vec::Vec};
-use graphite_ui::{Command, Font, Shape, Theme, Ui, color::*, text_size};
+use graphite_ui::{FINE, Command, Font, Shape, Theme, Ui, color::*, text_size};
 use librecalc_numeric::Float;
 use librecalc_shared::shared;
 use n0120_hardware::{Rect, keyboard::Key};
@@ -236,6 +236,17 @@ pub fn tick_label(value: f64, step: f64) -> String {
 
 /// The row of a curve where its domain ends, between a defined and an undefined x: a circle would
 /// otherwise stop short of the axis.
+fn band(center: f64, up: f64, down: f64) -> [i16; 4] {
+    let reach = |slope: f64| {
+        let (half, soft) = (libm::sqrt(1.0 + slope * slope), 0.5 * (1.0 + slope));
+        (half - soft, half + soft)
+    };
+    let ((up, above), (down, below)) = (reach(up), reach(down));
+    let center = center + 0.5;
+    [center - above, center - up, center + down, center + below]
+        .map(|row| libm::round(row * FINE).clamp(-32000.0, 32000.0) as i16)
+}
+
 fn domain_edge(row: &mut dyn FnMut(f64) -> Option<f64>, inside: f64, outside: f64) -> Option<f64> {
     let (mut inside, mut outside) = (inside, outside);
     for _ in 0..20 {
@@ -534,57 +545,74 @@ impl Plot {
         let row = |y: f64| Some(window.row(y, h)).filter(|row| row.is_finite());
         let clamped = |row: f64| row.clamp(-limit, limit + f64::from(h));
         let half = (window.x_max - window.x_min) / f64::from(w) / 2.0;
-        let mut runs = self.runs();
-        let mut previous: Option<f64> = None;
-        let mut before = from;
+        let place = |column: i16| window.x_at(f64::from(column), w);
+        let inside = |x: f64| x + half >= from && x - half <= to;
+        let rows: Vec<Option<f64>> = (0..w)
+            .map(|column| {
+                let x = place(column);
+                inside(x).then(|| row(f(x.clamp(from, to)))).flatten()
+            })
+            .collect();
+        let mut runs = alloc::vec![[1, 0, 0, 0]; w as usize];
+        let mut linked = false;
         for column in 0..w {
-            let x = window.x_at(f64::from(column), w);
-            if x + half < from || x - half > to {
-                previous = None;
+            let at = column as usize;
+            let next = rows.get(at + 1).copied().flatten();
+            let before = at.checked_sub(1).and_then(|at| rows[at]);
+            let Some(current) = rows[at] else {
+                linked = false;
                 continue;
+            };
+            let link = next.is_some_and(|next| {
+                // A jump across the whole view is a pole, unless the midpoint is between.
+                libm::fabs(next - current) <= f64::from(h) || {
+                    let middle = row(f(place(column) + half)).unwrap_or(f64::NAN);
+                    middle > current.min(next) && middle < current.max(next)
+                }
+            });
+            let mut edge = |outside: f64| {
+                let x = place(column).clamp(from, to);
+                let edge = domain_edge(&mut |x| row(f(x)), x, outside.clamp(from, to));
+                let near = |edge: &f64| libm::fabs(edge - current) <= f64::from(h);
+                edge.filter(near).map(|edge| 2.0 * edge - current)
+            };
+            let left = match before {
+                Some(before) => Some(before).filter(|_| linked),
+                None => edge(place(column - 1)),
+            };
+            let right = match next {
+                Some(next) => Some(next).filter(|_| link),
+                None => edge(place(column + 1)),
+            };
+            linked = link;
+            let center = clamped(current);
+            let (mut up, mut down) = (0.0f64, 0.0f64);
+            for side in [left, right].into_iter().flatten() {
+                let step = clamped(side) - center;
+                up = up.max(-step);
+                down = down.max(step);
             }
-            let current = row(f(x.clamp(from, to)));
-            let column = i32::from(column);
-            match (previous, current) {
-                (Some(p), Some(c)) => {
-                    // A jump across the whole view is a pole, unless the midpoint is between.
-                    let connected = libm::fabs(c - p) <= f64::from(h) || {
-                        let middle = row(f(x - half)).unwrap_or(f64::NAN);
-                        middle > p.min(c) && middle < p.max(c)
-                    };
-                    let (p, c) = (clamped(p), clamped(c));
-                    if connected {
-                        let mid = 0.5 * (p + c);
-                        self.add_run(&mut runs, column - 1, p, mid);
-                        self.add_run(&mut runs, column, mid, c);
-                    } else {
-                        self.add_run(&mut runs, column, c, c);
-                    }
-                }
-                (None, Some(c)) => {
-                    let edge = domain_edge(&mut |x| row(f(x)), x.clamp(from, to), before)
-                        .filter(|edge| libm::fabs(edge - c) <= f64::from(h));
-                    self.add_run(&mut runs, column, clamped(edge.unwrap_or(c)), clamped(c));
-                }
-                (Some(p), None) => {
-                    let edge = domain_edge(&mut |x| row(f(x)), before, x.clamp(from, to))
-                        .filter(|edge| libm::fabs(edge - p) <= f64::from(h));
-                    self.add_run(
-                        &mut runs,
-                        column - 1,
-                        clamped(edge.unwrap_or(p)),
-                        clamped(p),
-                    );
-                }
-                (None, None) => {}
-            }
-            previous = current;
-            before = x.clamp(from, to);
+            runs[at] = band(center, up, down);
         }
-        self.push_runs(color, 255, runs, 2);
+        self.push_smooth(color, runs);
     }
 
     #[shared("librecalc_plot_plot_segment", Plot)]
+    pub fn push_smooth(&mut self, color: u16, runs: Vec<[i16; 4]>) {
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            width: self.width,
+            height: self.height,
+        };
+        self.commands.push(Command {
+            rect,
+            clip: rect,
+            color,
+            shape: Shape::Smooth { runs, alpha: 255 },
+        });
+    }
+
     pub fn segment(&mut self, color: u16, from: (f64, f64), to: (f64, f64)) {
         self.polyline(color, &[from, to]);
     }
@@ -612,6 +640,18 @@ impl Plot {
             } else {
                 0.0
             };
+            if x1 - x0 >= 2.0 && libm::fabs(y1 - y0) >= 0.5 {
+                let mut smooth = alloc::vec![[1, 0, 0, 0]; self.width as usize];
+                for (column, run) in smooth.iter_mut().enumerate() {
+                    let x = column as f64;
+                    if x >= x0 - 0.5 && x <= x1 + 0.5 {
+                        let y = (y0 + (x - x0) * slope).clamp(-bound, bound);
+                        *run = band(y, libm::fabs(slope), libm::fabs(slope));
+                    }
+                }
+                self.push_smooth(color, smooth);
+                continue;
+            }
             let y_at = |x: f64| {
                 if x1 - x0 > 1e-9 {
                     y0 + (x - x0) * slope

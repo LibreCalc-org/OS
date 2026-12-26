@@ -27,11 +27,10 @@ const TABLE_ROWS: i64 = 6;
 const DEFAULT_END: i64 = 30;
 /// Terms plotted per sequence at most, so the graph stays a few hundred commands.
 const MAX_PLOTTED: i64 = 300;
-const INSERTS: [&str; 7] = ["u(n)", "v(n)", "w(n)", "u(n+1)", "v(n+1)", "w(n+1)", "n"];
+const INSERTS: [&str; 6] = ["u(n)", "v(n)", "w(n)", "u(n+1)", "v(n+1)", "w(n+1)"];
 
 enum Dialog {
     None,
-    Insert,
     Sum {
         sequence: usize,
         from: String,
@@ -153,7 +152,7 @@ impl App {
                     match focused {
                         Focused::Expression => &[
                             ("x,n,t", "n"),
-                            ("Toolbox", s.t("sequences.insert")),
+                            ("Toolbox", s.t("calculation.toolbox")),
                             ("Back", s.t("sequences.tabs")),
                         ],
                         Focused::Term => &[("Back", s.t("sequences.tabs"))],
@@ -246,9 +245,8 @@ impl App {
                         focused = Focused::Expression;
                         if !ui.held(Key::ShiftOn) && ui.take(Key::XNT) {
                             ui.insert("n");
-                        } else if !ui.held(Key::ShiftOn) && ui.take(Key::Toolbox) {
-                            dialog = Some(Dialog::Insert);
                         }
+                        ui.toolbox_extras(&INSERTS.map(|item| (item, item)));
                     }
                     let label = format!("{name}({})=", ["n", "n+1", "n+2"][order]);
                     ui.math_field(&label, s.t("sequences.expression"), &definition.expr)
@@ -534,22 +532,6 @@ impl App {
         };
         match &mut self.dialog {
             Dialog::None => {}
-            Dialog::Insert => {
-                let mut picked = None;
-                panel(ui, 300, &mut |ui| {
-                    ui.text(s.t("sequences.insert")).font(Font::TitleStrong);
-                    ui.grid(3).gap(6).show(|ui| {
-                        for item in INSERTS {
-                            ui.button(item).on_click(|| picked = Some(item));
-                        }
-                    });
-                    close = ui.take(Key::Back) || ui.take(Key::Toolbox);
-                });
-                if let Some(item) = picked {
-                    ui.insert(item);
-                    close = true;
-                }
-            }
             Dialog::Sum { sequence, from, to } => {
                 let sequences = &mut self.sequences;
                 panel(ui, 290, &mut |ui| {

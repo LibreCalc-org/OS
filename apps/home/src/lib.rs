@@ -123,6 +123,12 @@ fn main() -> u32 {
                 prompt = Prompt::None;
             }
         }
+        if matches!(prompt, Prompt::None) && channel.progress.is_none() && ui.take(Key::Home) {
+            let calculation = apps.iter().find(|app| app.name() == "apps.calculation");
+            if let Some(app) = calculation {
+                let _ = ui.launch(app.address());
+            }
+        }
         show_prompt(ui, lang, &mut channel, &mut prompt, &mut external);
         let surface = ui.theme.surface;
         ui.status_bar("LibreCalc");

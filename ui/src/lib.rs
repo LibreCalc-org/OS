@@ -8,10 +8,12 @@ use n0120_hardware::Rect;
 
 pub mod editor;
 pub mod shared;
+mod toolbox;
 mod ui;
 mod widgets;
+pub use toolbox::Toolbox;
 pub use ui::{ACCENTS, Accent, Align, DARK, Response, Theme, Ui, next_keys, run};
-pub use widgets::{Change, Tabs, external_apps, fit, wrap};
+pub use widgets::{Change, MenuItem, Tabs, external_apps, fit, wrap};
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 pub const fn app_icon(icon: Icon, color: u16) -> u32 {
@@ -166,32 +168,31 @@ impl Canvas<'_> {
     }
 
     fn line(&mut self, from: (i32, i32), to: (i32, i32), color: u16) {
-        let ((mut x0, mut y0), (x1, y1)) = (from, to);
         let (top, bottom) = (
             i32::from(self.area.y),
             i32::from(self.area.y + self.area.height),
         );
-        if y0.max(y1) < top || y0.min(y1) >= bottom {
+        if from.1.max(to.1) < top - 1 || from.1.min(to.1) > bottom {
             return;
         }
-        let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
-        let (sx, sy) = (if x0 < x1 { 1 } else { -1 }, if y0 < y1 { 1 } else { -1 });
-        let mut err = dx + dy;
-        for _ in 0..4000 {
-            if (top..bottom).contains(&y0) {
-                self.span(y0, x0, x0 + 1, color, 255);
-            }
-            if (x0, y0) == (x1, y1) {
-                break;
-            }
-            let e2 = 2 * err;
-            if e2 >= dy {
-                err += dy;
-                x0 += sx;
-            }
-            if e2 <= dx {
-                err += dx;
-                y0 += sy;
+        let steep = (to.1 - from.1).abs() > (to.0 - from.0).abs();
+        let turn = |(x, y): (i32, i32)| if steep { (y, x) } else { (x, y) };
+        let (mut from, mut to) = (turn(from), turn(to));
+        if from.0 > to.0 {
+            core::mem::swap(&mut from, &mut to);
+        }
+        let (start, end) = if steep {
+            (from.0.max(top), to.0.min(bottom - 1))
+        } else {
+            (from.0.max(0), to.0.min(319))
+        };
+        let slope = ((to.1 - from.1) * 256) / (to.0 - from.0).max(1);
+        for along in start..=end {
+            let across = from.1 * 256 + slope * (along - from.0);
+            let (whole, part) = (across >> 8, (across & 255) as u32);
+            for (across, alpha) in [(whole, 255 - part), (whole + 1, part)] {
+                let (x, y) = turn((along, across));
+                self.blend(x, y, color, alpha);
             }
         }
     }
@@ -334,8 +335,15 @@ pub enum Shape {
         width: u8,
         alpha: u8,
     },
+    Smooth {
+        runs: Vec<[i16; 4]>,
+        alpha: u8,
+    },
+    Points(Rc<Vec<(u16, u8, u8)>>),
     Mesh(Rc<Mesh>),
 }
+
+pub const FINE: f64 = 8.0;
 
 library! {
     fn text_size(text: &str, font: Font) -> Rect {
@@ -396,6 +404,29 @@ library! {
                         for y in start..=end {
                             canvas.span(y.into(), x, x + i32::from(width), color, alpha.into());
                         }
+                    }
+                }
+                Shape::Smooth { ref runs, alpha } => {
+                    let ramp = |from: i32, to: i32, at: i32| match to - from {
+                        0 => 255 * i32::from(at >= from),
+                        length => ((at - from) * 255 / length).clamp(0, 255),
+                    };
+                    for (index, run) in runs.iter().enumerate() {
+                        let [start, full, fade, end] = run.map(i32::from);
+                        let x = i32::from(rect.x) + index as i32;
+                        let first = (i32::from(rect.y) + start.div_euclid(8)).max(top.into());
+                        let last = (i32::from(rect.y) + end.div_euclid(8)).min(i32::from(bottom) - 1);
+                        for y in first..=last {
+                            let at = (y - i32::from(rect.y)) * 8 + 4;
+                            let cover = ramp(start, full, at).min(ramp(-end, -fade, -at));
+                            canvas.blend(x, y, color, cover as u32 * u32::from(alpha) / 255);
+                        }
+                    }
+                }
+                Shape::Points(ref points) => {
+                    for &(x, y, alpha) in points.iter() {
+                        let (x, y) = (i32::from(rect.x) + i32::from(x), i32::from(rect.y) + i32::from(y));
+                        canvas.blend(x, y, color, alpha.into());
                     }
                 }
                 Shape::Mesh(ref mesh) => canvas.mesh(mesh, rect),

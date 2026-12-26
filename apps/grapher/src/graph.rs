@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::functions::{Functions, NAMES, number};
+use crate::implicit::{Curve, trace};
 use crate::picker;
 use alloc::{format, string::String, vec::Vec};
 use graphite_plot::{CURVES, Plot, Window};
@@ -55,6 +56,7 @@ struct Samples {
     window: Window,
     revision: u32,
     values: [Vec<f64>; 6],
+    curves: [Option<Curve>; 6],
 }
 
 pub struct Graph {
@@ -104,6 +106,7 @@ impl Graph {
                 window: Window::default(),
                 revision: u32::MAX,
                 values: Default::default(),
+                curves: Default::default(),
             },
         }
     }
@@ -383,6 +386,10 @@ impl Graph {
     fn auto(&mut self, functions: &Functions) {
         let window = self.window;
         let list = functions.plotted_list();
+        if list.is_empty() {
+            self.window = standard();
+            return;
+        }
         let values = list.iter().flat_map(|&index| {
             (0..WIDTH)
                 .map(move |column| functions.eval(index, window.x_at(f64::from(column), WIDTH)))
@@ -403,6 +410,11 @@ impl Graph {
                         functions.eval(index, window.x_at(f64::from(column), WIDTH))
                     }));
             }
+        }
+        for (index, curve) in self.samples.curves.iter_mut().enumerate() {
+            *curve = functions
+                .curve(index)
+                .map(|relation| trace(&|x, y| functions.at(index, x, y), relation, &window));
         }
         (self.samples.window, self.samples.revision) = (window, functions.revision);
     }
@@ -438,6 +450,11 @@ impl Graph {
             plot.fill_under(color, 120, &mut |x| sample(selected, x), a.min(b), a.max(b));
             plot.vertical(color, a);
         }
+        for (curve, color) in self.samples.curves.iter().zip(CURVES) {
+            if let Some(curve) = curve {
+                curve.draw(&mut plot, color);
+            }
+        }
         for &index in &list {
             plot.curve(CURVES[index], &mut |x| sample(index, x));
         }
@@ -454,7 +471,7 @@ impl Graph {
         if tracing {
             plot.cursor(color, self.cursor, y);
         }
-        if list.is_empty() {
+        if list.is_empty() && self.samples.curves.iter().all(Option::is_none) {
             let text = s.t("grapher.nothing");
             let size = text_size(text, Font::Small);
             plot.text_at(

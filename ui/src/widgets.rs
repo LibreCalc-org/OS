@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::editor::{Drawing, Style, draw, parse};
 use crate::{Align, Font, Icon, Response, Theme, Ui, text_size};
 use alloc::{string::String, vec::Vec};
 use librecalc_shared::shared;
@@ -17,6 +18,38 @@ pub(crate) struct MathInput {
 pub struct Tabs {
     pub selected: usize,
     pub active: bool,
+}
+
+#[derive(Default)]
+pub struct MenuItem {
+    text: String,
+    note: String,
+    math: bool,
+    opens: bool,
+}
+
+impl MenuItem {
+    pub fn text(text: &str) -> Self {
+        MenuItem {
+            text: text.into(),
+            ..MenuItem::default()
+        }
+    }
+
+    pub fn submenu(text: &str) -> Self {
+        MenuItem {
+            opens: true,
+            ..MenuItem::text(text)
+        }
+    }
+
+    pub fn math(text: &str, note: &str) -> Self {
+        MenuItem {
+            note: note.into(),
+            math: true,
+            ..MenuItem::text(text)
+        }
+    }
 }
 
 pub struct Change<T>(pub Option<T>);
@@ -408,9 +441,14 @@ impl Ui {
     #[shared("librecalc_ui_math_field", Ui)]
     pub fn math_field(&mut self, label: &str, placeholder: &str, value: &str) -> Change<String> {
         let field = self.focusables;
-        if field != self.focus {
+        if field != self.focus || self.locked {
             self.math_editor(label, placeholder, &crate::editor::Editor::from(value));
             return Change(None);
+        }
+        if self.layer == 0 {
+            let mut toolbox = self.toolbox;
+            toolbox.keys(self);
+            self.toolbox = toolbox;
         }
         let mut input = self
             .math_input
@@ -425,6 +463,9 @@ impl Ui {
                 editor: crate::editor::Editor::from(value),
                 dirty: false,
             });
+        if core::mem::take(&mut self.select_all) {
+            input.editor.select_all();
+        }
         let before = input.editor.text();
         input.editor.keys(self);
         while let Some(text) = self.typed(InputMode::Math) {
@@ -470,28 +511,77 @@ impl Ui {
     }
 
     pub fn menu(&mut self, title: &str, items: &[&str]) -> Change<Option<usize>> {
-        let (secondary, mut picked) = (self.theme.secondary, None);
-        const SHOWN: usize = 5;
-        const GAP: i16 = 8;
-        let item_height = text_size("A", Font::Body).height + 16;
-        let shown = items.len().min(SHOWN) as i16;
+        let items: Vec<MenuItem> = items.iter().map(|item| MenuItem::text(item)).collect();
+        self.menu_of(title, &items)
+    }
+
+    pub fn submenus(&mut self, title: &str, items: &[&str]) -> Change<Option<usize>> {
+        let items: Vec<MenuItem> = items.iter().map(|item| MenuItem::submenu(item)).collect();
+        self.menu_of(title, &items)
+    }
+
+    #[shared("librecalc_ui_menu", Ui)]
+    pub fn menu_of(&mut self, title: &str, items: &[MenuItem]) -> Change<Option<usize>> {
+        const ROOM: i16 = 212;
+        let Theme {
+            surface,
+            track,
+            secondary,
+            text,
+            accent,
+            ..
+        } = self.theme;
+        let mut picked = None;
+        let style = Style {
+            text,
+            faint: secondary,
+            accent,
+            input: true,
+        };
+        let line = text_size("A", Font::Body).height;
+        let drawings: Vec<Option<Drawing>> = items
+            .iter()
+            .map(|item| {
+                let drawing = item.math.then(|| draw(&parse(&item.text), None, &style));
+                drawing.filter(|drawing| drawing.width <= ROOM)
+            })
+            .collect();
+        let height = |drawing: &Option<Drawing>| {
+            12 + drawing.as_ref().map_or(line, |drawing| drawing.height.max(line))
+        };
+        let height = drawings.iter().map(height).sum::<i16>() + items.len() as i16 - 1;
         let back = self.panel(Align::End, |ui| {
             ui.text(title).font(Font::SmallStrong).color(secondary);
-            let list = ui
-                .column()
-                .scroll()
-                .gap(GAP)
-                .height(shown * item_height + (shown - 1).max(0) * GAP);
-            list.show(|ui| {
-                for (index, item) in items.iter().enumerate() {
-                    ui.item(|ui| _ = ui.text(item))
-                        .on_click(|| picked = Some(Some(index)));
+            let list = ui.column().scroll().background(track).radius(10);
+            list.height(height.min(184)).show(|ui| {
+                for (index, (item, drawing)) in items.iter().zip(drawings).enumerate() {
+                    if index > 0 {
+                        ui.column().height(1).background(surface);
+                    }
+                    let row = ui.row().focusable().radius(10).padding(10, 6).gap(8);
+                    let response = row.align(Align::Center).show(|ui| {
+                        let width = drawing.as_ref().map_or(0, |drawing| drawing.width);
+                        match drawing {
+                            Some(drawing) => _ = ui.shapes(width, drawing.height, drawing.shapes),
+                            None => _ = ui.text(&fit(&item.text, Font::Body, ROOM)),
+                        }
+                        ui.spacer();
+                        if !item.note.is_empty() {
+                            let note = fit(&item.note, Font::Small, ROOM - width - 16);
+                            ui.text(&note).font(Font::Small).color(secondary);
+                        }
+                        if item.opens {
+                            ui.icon(Icon::ChevronRight).size(16).color(secondary);
+                        }
+                    });
+                    response.on_click(|| picked = Some(Some(index)));
                 }
             });
         });
         self.modal_id = id(title);
         Change(picked.or(back.then_some(None)))
     }
+
     fn panel(&mut self, place: Align, content: impl FnOnce(&mut Ui)) -> bool {
         let Theme { surface, track, .. } = self.theme;
         let mut back = false;
@@ -511,8 +601,9 @@ impl Ui {
 
     pub(crate) fn item(&mut self, content: impl FnOnce(&mut Ui)) -> Response {
         let surface = self.theme.surface;
+        let (x, y) = if self.tight { (5, 6) } else { (10, 8) };
         let row = self.row().focusable().background(surface).radius(10);
-        row.padding(10, 8)
+        row.padding(x, y)
             .gap(10)
             .align(Align::Center)
             .show(content)

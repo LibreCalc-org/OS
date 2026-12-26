@@ -12,6 +12,7 @@ shared-library = []
 bench = false
 
 [dependencies]
+librecalc-numeric.workspace = true
 n0120-hardware.workspace = true
 librecalc-i18n.workspace = true
 librecalc-abi.workspace = true

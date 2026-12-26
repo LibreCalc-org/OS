@@ -75,8 +75,8 @@ fn split_call(text: &str) -> Result<(Vec<&str>, &str), MathErr> {
     let mut start = 1;
     for (index, c) in text.char_indices() {
         match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
                 depth -= 1;
                 if depth == 0 {
                     args.push(&text[start..index]);
@@ -352,11 +352,15 @@ impl<'a> Translator<'a> {
                 '-' | '−' | '+' => sign(&mut out, c != '+'),
                 '²' => out.push_str("^2"),
                 '(' if rest.trim_start().starts_with(')') => return Err(MathErr::Syntax),
+                '{' => {
+                    self.brackets.push(false);
+                    out.push('(');
+                }
                 '[' => {
                     self.brackets.push(after_operand);
                     out.push(if after_operand { '[' } else { '(' });
                 }
-                ']' => {
+                ']' | '}' => {
                     out.push(match self.brackets.pop() {
                         Some(true) => ']',
                         Some(false) => ')',
@@ -670,8 +674,8 @@ pub fn split_top_level(text: &str) -> Vec<&str> {
     let (mut depth, mut start) = (0, 0);
     for (index, c) in text.char_indices() {
         match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth -= 1,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
             ',' if depth == 0 => {
                 parts.push(&text[start..index]);
                 start = index + 1;

@@ -605,10 +605,12 @@ impl App {
                     .take(fields)
                 {
                     let label = format!("{} {name} =", s.t("statistics.predict"));
-                    let result = value_of(&predict[field], angle()).and_then(|v| match field {
-                        0 => Some(fit.eval(v)).filter(|y| y.is_finite()),
-                        _ => fit.inverse(v),
-                    });
+                    let result = value_of(&shared::expand(&predict[field]), angle()).and_then(
+                        |v| match field {
+                            0 => Some(fit.eval(v)).filter(|y| y.is_finite()),
+                            _ => fit.inverse(v),
+                        },
+                    );
                     let result = result.map_or(String::new(), |value| {
                         format!("{other} = {}", show(value, 6))
                     });
@@ -808,7 +810,10 @@ impl App {
             constant: Some(&constant),
         };
         let count = value_of(&self.form[1], angle()).filter(|&c| (1.0..=ROWS as f64).contains(&c));
-        let (Ok(expr), Some(count)) = (parse(&self.form[0], &names, angle()), count) else {
+        let (Ok(expr), Some(count)) = (
+            parse(&shared::expand(&self.form[0]), &names, angle()),
+            count,
+        ) else {
             self.form_error = Some(Lang::current().t("statistics.invalid"));
             return false;
         };
