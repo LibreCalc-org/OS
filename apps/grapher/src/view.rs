@@ -472,8 +472,7 @@ impl View {
             });
         }
 
-        let upright = scene.kinds().all(|kind| kind == Kind::SolidY);
-        let names = if upright {
+        let names = if scene.upright {
             ["x", "z", "y"]
         } else {
             ["x", "y", "z"]

@@ -7,7 +7,7 @@ use core::f64::consts::PI;
 use graphite_plot::CURVES;
 use librecalc_eigenmath as eigenmath;
 use librecalc_math::AngleMode;
-use librecalc_numeric::{Angle, Expr, Names, format as show, parse, value_of};
+use librecalc_numeric::{Angle, Expr, Names, format as show, parse, solve, value_of};
 
 pub const ENTRIES: usize = 3;
 pub const N: usize = 23;
@@ -67,12 +67,17 @@ pub fn classify(text: &str, angle: Angle) -> Result<Entry, Option<Problem>> {
         ..Names::default()
     };
     let compile = |text: &str| parse(text, &names, angle).map_err(Problem::of);
-    if let Some([body, variable, a, b]) = arguments(&text).as_deref() {
+    if text.starts_with("rev(") {
+        let arguments = arguments(&text);
+        let Some([body, variable, a, b]) = arguments.as_deref() else {
+            return Err(Some(Problem::Syntax));
+        };
         let expr = compile(body)?;
-        let kind = match *variable {
-            "x" if expr.uses_variable(1) && !expr.uses_variable(0) => Kind::SolidY,
-            "x" => Kind::SolidX,
-            "y" => Kind::SolidY,
+        let kind = match (*variable, expr.uses_variable(0), expr.uses_variable(1)) {
+            ("x", true, true) => return Err(Some(Problem::Unknown("y".into()))),
+            ("y", true, _) => return Err(Some(Problem::Unknown("x".into()))),
+            ("x", false, true) | ("y", ..) => Kind::SolidY,
+            ("x", ..) => Kind::SolidX,
             _ => return Err(Some(Problem::Syntax)),
         };
         let bound = |text: &str| {
@@ -82,10 +87,14 @@ pub fn classify(text: &str, angle: Angle) -> Result<Entry, Option<Problem>> {
                 .then_some(value)
                 .ok_or(Some(Problem::Syntax))
         };
-        let bounds = Bounds {
+        let mut bounds = Bounds {
             value: [bound(a)?, bound(b)?],
             text: [(*a).into(), (*b).into()],
         };
+        if bounds.value[0] > bounds.value[1] {
+            bounds.value.reverse();
+            bounds.text.reverse();
+        }
         return Ok(Entry {
             kind,
             expr,
@@ -119,22 +128,14 @@ impl Entry {
             text: [from, to],
             value: [a, b],
         } = self.bounds.as_ref()?;
-        const STEPS: usize = 400;
-        let h = (b - a) / STEPS as f64;
-        let mut sum = 0.0;
-        for i in 0..=STEPS {
-            let r = self.radius(a + i as f64 * h);
-            if !r.is_finite() {
-                return Some(format!("V = {}", show(f64::NAN, 6)));
-            }
-            let w = match i {
-                0 | STEPS => 1.0,
-                _ if i % 2 == 1 => 4.0,
-                _ => 2.0,
-            };
-            sum += w * r * r;
+        let square = &mut |s| {
+            let r = self.radius(s);
+            r * r
+        };
+        let numeric = PI * solve::integral(square, *a, *b);
+        if !numeric.is_finite() {
+            return Some(format!("V = {}", show(f64::NAN, 6)));
         }
-        let numeric = PI * sum * h / 3.0;
         let number = show(numeric, 6);
         let variable = if self.kind == Kind::SolidX { "x" } else { "y" };
         let exact = exact(
@@ -220,6 +221,7 @@ pub struct Scene {
     pub min_z: f64,
     pub max_z: f64,
     pub any_surface: bool,
+    pub upright: bool, // only solids about the y-axis, which then points up
 }
 
 fn evaluate(entry: &Entry, range: f64) -> Option<Grid> {
@@ -255,6 +257,7 @@ impl Scene {
     pub fn compute(entries: [Option<&Entry>; ENTRIES], range: f64) -> Self {
         let grids = entries.map(|entry| evaluate(entry?, range));
         let any_surface = grids.iter().flatten().any(|g| g.kind == Kind::Surface);
+        let upright = grids.iter().flatten().all(|g| g.kind == Kind::SolidY);
         let mut scene = Scene {
             grids,
             ring: core::array::from_fn(|j| sin_cos(TAU * j as f32 / (N - 1) as f32)),
@@ -264,20 +267,25 @@ impl Scene {
             min_z: 0.0,
             max_z: 0.0,
             any_surface,
+            upright,
         };
 
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
         let (mut sum, mut sum2, mut n) = (0.0, 0.0, 0);
         for p in 0..ENTRIES * POINTS {
             let v = scene.raw(p);
             if v.iter().any(|v| !v.is_finite()) {
                 continue;
             }
-            for k in 0..3 {
+            let surface = scene.kind(p) == Some(Kind::Surface);
+            for k in 0..if surface { 2 } else { 3 } {
                 lo[k] = lo[k].min(v[k]);
                 hi[k] = hi[k].max(v[k]);
             }
-            if scene.kind(p) == Some(Kind::Surface) {
+            if surface {
+                low = low.min(v[2]);
+                high = high.max(v[2]);
                 sum += v[2];
                 sum2 += v[2] * v[2];
                 n += 1;
@@ -289,8 +297,9 @@ impl Scene {
         if n > 0 {
             let mean = sum / f64::from(n);
             let sd = libm::sqrt((sum2 / f64::from(n) - mean * mean).max(0.0));
-            lo[2] = lo[2].max(mean - 3.0 * sd);
-            hi[2] = hi[2].min(mean + 3.0 * sd);
+            // Cuts off the poles of surfaces, but not the solids.
+            lo[2] = lo[2].min(low.max(mean - 3.0 * sd));
+            hi[2] = hi[2].max(high.min(mean + 3.0 * sd));
         }
         for k in 0..3 {
             if hi[k] - lo[k] < 1e-9 {
@@ -319,14 +328,9 @@ impl Scene {
     }
 
     pub fn outward(&self, p: usize) -> f32 {
-        match &self.grids[p / POINTS] {
-            Some(grid) if grid.kind != Kind::Surface => {
-                if grid.ends[0] < grid.ends[1] {
-                    -1.0
-                } else {
-                    1.0
-                }
-            }
+        match self.kind(p) {
+            Some(Kind::SolidY) if !self.upright => 1.0,
+            Some(Kind::SolidX | Kind::SolidY) => -1.0,
             _ => 0.0,
         }
     }
@@ -348,10 +352,10 @@ impl Scene {
         let r = f64::from(grid.values[i]);
         let (sin, cos) = self.ring[j];
         let (across, up) = (r * f64::from(cos), r * f64::from(sin));
-        if grid.kind == Kind::SolidX {
-            [s, across, up]
-        } else {
-            [across, up, s]
+        match grid.kind {
+            Kind::SolidX => [s, across, up],
+            _ if self.upright => [across, up, s],
+            _ => [across, s, up],
         }
     }
 
@@ -367,5 +371,74 @@ impl Scene {
         }
         point[2] = point[2].clamp(-self.half[2], self.half[2]);
         Some(point)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(text: &str) -> Entry {
+        classify(text, Angle::Rad).ok().unwrap()
+    }
+
+    fn volume(text: &str) -> String {
+        entry(text).volume_text(Angle::Rad).unwrap()
+    }
+
+    fn scene(texts: [&str; 2]) -> Scene {
+        let [a, b] = texts.map(entry);
+        Scene::compute([Some(&a), Some(&b), None], 3.0)
+    }
+
+    fn extent(scene: &Scene, index: usize, axis: usize) -> (f64, f64) {
+        (index * POINTS..(index + 1) * POINTS)
+            .map(|p| scene.raw(p)[axis])
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                (lo.min(v), hi.max(v))
+            })
+    }
+
+    #[test]
+    fn volumes() {
+        assert_eq!(volume("rev(x,x,0,2)"), "V ≈ 8.37758");
+        assert_eq!(volume("rev(x,x,2,0)"), "V ≈ 8.37758");
+        assert_eq!(volume("rev(floor(x),x,0,3.1)"), "V ≈ 18.5354");
+        assert_eq!(volume("rev(1/(x-0.3331),x,0,1)"), "V = undef");
+        assert_eq!(volume("rev(1/x,x,0,1)"), "V = undef");
+    }
+
+    #[test]
+    fn solids_need_one_variable_and_four_arguments() {
+        let problem = |text| classify(text, Angle::Rad).err().unwrap();
+        assert!(matches!(problem("rev(x+y,x,0,1)"), Some(Problem::Unknown(name)) if name == "y"));
+        assert!(matches!(problem("rev(x,y,0,1)"), Some(Problem::Unknown(name)) if name == "x"));
+        for text in ["rev(", "rev(x,x,0)", "rev(x,x,0,1)+1", "rev(x,z,0,1)"] {
+            assert!(matches!(problem(text), Some(Problem::Syntax)), "{text}");
+        }
+        assert!(problem("rev(,x,,)").is_none());
+    }
+
+    #[test]
+    fn surfaces_do_not_cut_solids() {
+        let scene = scene(["0", "rev(2,x,0,1)"]);
+        assert!(scene.min_z < -1.9 && scene.max_z > 1.9);
+    }
+
+    #[test]
+    fn poles_of_surfaces_are_cut() {
+        let scene = scene(["1/(x^2+y^2+0.0001)", "0"]);
+        assert!(scene.max_z < 5000.0);
+    }
+
+    #[test]
+    fn solids_turn_about_their_own_axis() {
+        let mixed = scene(["rev(1,x,0,3)", "rev(1,y,0,3)"]);
+        assert!(!mixed.upright);
+        assert_eq!(extent(&mixed, 0, 0), (0.0, 3.0));
+        assert_eq!(extent(&mixed, 1, 1), (0.0, 3.0));
+        let upright = scene(["rev(1,y,0,3)", "rev(2,y,0,1)"]);
+        assert!(upright.upright);
+        assert_eq!(extent(&upright, 0, 2), (0.0, 3.0));
     }
 }
