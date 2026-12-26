@@ -7,7 +7,6 @@ publish = false
 
 [lib]
 crate-type = ["staticlib"]
-test = false
 bench = false
 
 [dependencies]

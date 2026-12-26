@@ -194,7 +194,7 @@ pub struct Ui {
     pub theme: Theme,
     elements: Vec<Element>,
     commands: Vec<Command>,
-    targets: Vec<(Rect, Rect)>,
+    pub(crate) targets: Vec<(Rect, Rect)>,
     modal: Option<core::ops::Range<usize>>,
     pub(crate) modal_id: u32,
     shown_id: u32,

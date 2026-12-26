@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 
 use librecalc_i18n::Lang;
 
@@ -12,7 +12,7 @@ use alloc::{format, string::String};
 use chem::analyze_equation;
 use core::fmt::Write;
 use elements::SYMBOLS;
-use graphite_ui::{Align, Font, Icon, color::*};
+use graphite_ui::{Align, Font, Icon, Ui, color::*, wrap};
 use n0120_hardware::keyboard::Key;
 
 librecalc_abi::app!(
@@ -25,6 +25,9 @@ const FREQUENT_ITEMS: [&str; 24] = [
     "-> ", "O2", "CO2", "H2O", "CH4", "C3H8", "H+", "HO-", "HCl", "NH3", "MnO4-", "Mn2+", "Fe2+",
     "Fe3+", "Cu2+", "Cu", "Cr2O7^2-", "Cr3+", "I2", "I-", "S2O3^2-", "S4O6^2-", "(", ")",
 ];
+
+const CARD_WIDTH: i16 = 280;
+const NO_BREAK_SPACE: &str = "\u{a0}";
 
 enum Modal {
     None,
@@ -46,7 +49,7 @@ fn main() -> u32 {
             ui.exit(0);
         }
 
-        if matches!(modal, Modal::None) && ui.take(Key::Toolbox) {
+        if matches!(modal, Modal::None) && !ui.held(Key::ShiftOn) && ui.take(Key::Toolbox) {
             modal = Modal::Frequent;
             ui.set_focus(0);
         }
@@ -103,7 +106,15 @@ fn main() -> u32 {
                     Ok(res) => {
                         if let Some(balanced) = &res.balanced_equation {
                             ui.card(s.t("redox.balanced"), VIOLET_500, |ui| {
-                                ui.text(balanced).font(Font::BodyStrong);
+                                equation_text(ui, balanced, Font::BodyStrong);
+                            });
+                        }
+
+                        if res.balanced_equation.is_none() {
+                            ui.card(s.t("redox.balanced"), VIOLET_500, |ui| {
+                                ui.text(s.t("redox.unbalanced"))
+                                    .font(Font::Small)
+                                    .color(secondary);
                             });
                         }
 
@@ -120,7 +131,7 @@ fn main() -> u32 {
 
                             ui.card(s.t("redox.half_equations"), EMERALD_600, |ui| {
                                 for p in &res.pairs {
-                                    ui.text(&p.equation).font(Font::SmallStrong);
+                                    equation_text(ui, &p.equation, Font::SmallStrong);
                                 }
                             });
                         }
@@ -131,7 +142,10 @@ fn main() -> u32 {
                                     .font(Font::Small)
                                     .color(secondary);
                             } else {
-                                ui.text(&res.spectators.join(", ")).font(Font::BodyStrong);
+                                let names = res.spectators.join(", ");
+                                for line in wrap(&names, Font::BodyStrong, CARD_WIDTH) {
+                                    ui.text(&line).font(Font::BodyStrong);
+                                }
                             }
                         });
                     }
@@ -208,12 +222,15 @@ fn main() -> u32 {
                                     .windows(query.len())
                                     .any(|part| part.eq_ignore_ascii_case(query.as_bytes()))
                         };
-                        let filtered = SYMBOLS
-                            .iter()
-                            .enumerate()
-                            .filter(|(index, symbol)| contains(symbol) || contains(names[*index]));
+                        let exact = |symbol: &str| symbol.eq_ignore_ascii_case(query);
+                        let elements = || SYMBOLS.iter().enumerate();
+                        let filtered = elements().filter(|(_, symbol)| exact(symbol)).chain(
+                            elements().filter(|(index, symbol)| {
+                                !exact(symbol) && (contains(symbol) || contains(names[*index]))
+                            }),
+                        );
                         ui.column().height(115).scroll().gap(4).show(|ui| {
-                            for (index, symbol) in filtered.take(25) {
+                            for (index, symbol) in filtered {
                                 ui.list_row(
                                     Icon::ChevronRight,
                                     &format!("{symbol} - {}", names[index]),
@@ -249,7 +266,7 @@ fn main() -> u32 {
                         ui.slider(s.t("redox.subscript"), count_idx, 12)
                             .on_change(|v| *count = (v + 1) as u8);
                         let charge_idx = (*delta_e + 4) as i16;
-                        ui.slider(s.t("redox.electrons"), charge_idx, 11)
+                        ui.slider(s.t("redox.charge"), charge_idx, 11)
                             .on_change(|v| *delta_e = (v - 4) as i8);
                         ui.text(s.t("redox.append_hint"))
                             .font(Font::Small)
@@ -282,6 +299,20 @@ fn main() -> u32 {
     })
 }
 
+fn equation_text(ui: &mut Ui, equation: &str, font: Font) {
+    let mut text = String::new();
+    for word in equation.split(' ') {
+        if !text.is_empty() {
+            let sign = matches!(word, "+" | "->" | "=");
+            text.push_str(if sign { " " } else { NO_BREAK_SPACE });
+        }
+        text.push_str(word);
+    }
+    for line in wrap(&text, font, CARD_WIDTH) {
+        ui.text(&line).font(font);
+    }
+}
+
 fn format_species_part(symbol: &str, count: u8, delta_e: i8) -> String {
     let mut out = String::from(symbol);
     if count > 1 {
@@ -295,6 +326,8 @@ fn format_species_part(symbol: &str, count: u8, delta_e: i8) -> String {
                 out.push('^');
             }
             let _ = write!(out, "{magnitude}");
+        } else if count > 1 {
+            out.push('^');
         }
         out.push(if delta_e > 0 { '+' } else { '-' });
     }
@@ -307,7 +340,11 @@ fn insert_token(input: &mut String, token: &str, glue: bool) {
         return;
     }
     let trimmed = input.trim_end();
-    if !trimmed.is_empty() && !trimmed.ends_with(['+', '>', '=', '(']) {
+    // Fe2+ ends in a charge, and only a plus with a space before it joins two species.
+    let joined =
+        trimmed.is_empty() || trimmed.ends_with([' ', '>', '=', '(']) || trimmed.ends_with(" +");
+    if !joined && !token.starts_with("->") {
+        input.truncate(trimmed.len());
         input.push_str(" + ");
     } else if !input.is_empty() && !input.ends_with([' ', '(']) {
         input.push(' ');

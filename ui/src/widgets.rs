@@ -344,10 +344,17 @@ impl Ui {
             secondary, accent, ..
         } = self.theme;
         let focused = self.focusables == self.focus;
+        let mut shown = value;
+        if focused && let Some((rect, _)) = self.targets.get(self.focusables) {
+            while rect.width > 23 && text_size(shown, Font::Body).width > rect.width - 23 {
+                let first = shown.chars().next().map_or(0, char::len_utf8);
+                shown = &shown[first..];
+            }
+        }
         let response = self.item(|ui| {
             ui.row().gap(1).align(Align::Center).show(|ui| {
-                if !value.is_empty() {
-                    ui.text(value);
+                if !shown.is_empty() {
+                    ui.text(shown);
                 }
                 if focused {
                     ui.column().width(1).height(16).background(accent);
