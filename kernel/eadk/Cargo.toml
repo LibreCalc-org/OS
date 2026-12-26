@@ -12,3 +12,6 @@ crate-type = ["staticlib"]
 embedded-graphics.workspace = true
 librecalc-abi.workspace = true
 n0120-hardware.workspace = true
+
+[build-dependencies]
+fontdue.workspace = true

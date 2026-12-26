@@ -740,6 +740,7 @@ name = "librecalc-eadk"
 version = "1.0.1"
 dependencies = [
  "embedded-graphics",
+ "fontdue",
  "librecalc-abi",
  "n0120-hardware",
 ]
