@@ -2,7 +2,7 @@
 use std::{fmt::Write, fs};
 
 /// name, file in assets/, size in px
-const FONTS: [(&str, &str, f32); 8] = [
+const FONTS: [(&str, &str, f32); 10] = [
     ("Small", "PlusJakartaSans-Medium", 11.0),
     ("SmallStrong", "PlusJakartaSans-SemiBold", 11.0),
     ("Body", "PlusJakartaSans-Medium", 13.0),
@@ -11,6 +11,8 @@ const FONTS: [(&str, &str, f32); 8] = [
     ("DisplayStrong", "PlusJakartaSans-SemiBold", 48.0),
     ("Code", "JetBrainsMono-Medium", 13.0),
     ("CodeSmall", "JetBrainsMono-Medium", 11.0),
+    ("Medium", "PlusJakartaSans-SemiBold", 17.0),
+    ("Large", "PlusJakartaSans-SemiBold", 20.0),
 ];
 const EXTRA: &str = "ΔΩπ∂∅∏∑−√∞∫≈≠≤≥←→↑↓▶ᴇ⁰⁴⁵⁶⁷⁸⁹⁻—"; //for math and chemistry to properly work
 const ICON_SIZES: [f32; 3] = [16.0, 20.0, 24.0];
@@ -125,7 +127,7 @@ fn main() {
     let names: Vec<&str> = FONTS.iter().map(|font| font.0).collect();
     writeln!(
         out,
-        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Font {{ {} }}",
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Font {{ {}, Tiny, TinyStrong }}",
         names.join(", ")
     )
     .unwrap();

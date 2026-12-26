@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{Align, Font, Icon, Response, Theme, Ui, text_size};
+use crate::{Align, Font, Icon, Response, Theme, Ui, enlarge, large_text, text_size};
 use alloc::{string::String, vec::Vec};
 use librecalc_shared::shared;
 use n0120_hardware::keyboard::{InputMode, Key};
@@ -38,6 +38,7 @@ impl Response {
 const DIALOG_WIDTH: i16 = 268;
 
 pub fn wrap(text: &str, font: Font, width: i16) -> Vec<String> {
+    let font = enlarge(font);
     let mut lines = alloc::vec![String::new()];
     for word in text.split(' ') {
         let line = lines.last_mut().unwrap();
@@ -64,6 +65,7 @@ pub fn wrap(text: &str, font: Font, width: i16) -> Vec<String> {
 }
 
 pub fn fit(text: &str, font: Font, width: i16) -> String {
+    let font = enlarge(font);
     let mut text = String::from(text);
     if text_size(&text, font).width > width {
         while text_size(&alloc::format!("{text}..."), font).width > width && text.pop().is_some() {}
@@ -366,7 +368,8 @@ impl Ui {
         let focused = self.focusables == self.focus;
         let mut shown = value;
         if focused && let Some((rect, _)) = self.targets.get(self.focusables) {
-            while rect.width > 23 && text_size(shown, Font::Body).width > rect.width - 23 {
+            let font = enlarge(Font::Body);
+            while rect.width > 23 && text_size(shown, font).width > rect.width - 23 {
                 let first = shown.chars().next().map_or(0, char::len_utf8);
                 shown = &shown[first..];
             }
@@ -473,7 +476,8 @@ impl Ui {
         let (secondary, mut picked) = (self.theme.secondary, None);
         const SHOWN: usize = 5;
         const GAP: i16 = 8;
-        let item_height = text_size("A", Font::Body).height + 16;
+        let (space, gap) = if large_text() { (8, GAP / 2) } else { (16, GAP) };
+        let item_height = text_size("A", enlarge(Font::Body)).height + space;
         let shown = items.len().min(SHOWN) as i16;
         let back = self.panel(Align::End, |ui| {
             ui.text(title).font(Font::SmallStrong).color(secondary);
@@ -481,7 +485,7 @@ impl Ui {
                 .column()
                 .scroll()
                 .gap(GAP)
-                .height(shown * item_height + (shown - 1).max(0) * GAP);
+                .height(shown * item_height + (shown - 1).max(0) * gap);
             list.show(|ui| {
                 for (index, item) in items.iter().enumerate() {
                     ui.item(|ui| _ = ui.text(item))

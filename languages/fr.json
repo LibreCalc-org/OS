@@ -373,6 +373,8 @@
     "result_format": "Format résultat",
     "precision": "Chiffres signif.",
     "light_theme": "Thème clair",
+    "large_text": "Grand texte",
+    "magnifier": "Loupe (SHIFT +/−)",
     "accent": "Couleur d'accent",
     "accents": ["Bleu", "Violet", "Vert", "Orange", "Rose"],
     "brightness": "Luminosité",
