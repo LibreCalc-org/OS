@@ -13,7 +13,7 @@ mod saved;
 
 use alloc::{format, string::String, vec::Vec};
 use graphite_ui::{
-    Command, Icon, Shape, Theme,
+    Command, Icon, Shape, Theme, Toolbox,
     color::*,
     editor::{self, Editor, Item, Style},
     shared,
@@ -21,7 +21,7 @@ use graphite_ui::{
 use librecalc_abi::setting;
 use librecalc_eigenmath as eigenmath;
 use librecalc_math::{AngleMode, MathErr};
-use librecalc_numeric::{Notation, round_decimals};
+use librecalc_numeric::{Angle, Names, Notation, round_decimals};
 
 librecalc_abi::app!(
     "apps.calculation",
@@ -31,73 +31,7 @@ librecalc_abi::app!(
 
 const GAP: i16 = 4;
 
-const TOOLBOX: [&[&str]; 6] = [
-    &[
-        "deriv(,x)",
-        "deriv(,x,)",
-        "int(,x,,)",
-        "sum(,n,,)",
-        "prod(,n,,)",
-        "derivn(,x,)",
-        "tangent(,x,)",
-        "lim(,x,)",
-        "lim(,x,inf)",
-    ],
-    &[
-        "abs()", "arg()", "Re()", "Im()", "conj()", "polar()", "rect()",
-    ],
-    &[
-        "gcd(,)", "lcm(,)", "comb(,)", "perm(,)", "!", "floor()", "ceil()",
-    ],
-    &["logb(,)", "root(,)", "sinh()", "cosh()", "tanh()", "abs()"],
-    &[
-        "simplify()",
-        "expand()",
-        "factor()",
-        "solve(,x)",
-        "int(,x)",
-        "taylor(,x,)",
-        "solve(,,x,y)",
-        "rationalize()",
-        "numerator()",
-        "denominator()",
-        "nroots(,x)",
-        "subst(,x,)",
-        "float()",
-    ],
-    &[
-        "[[,],[,]]",
-        "[[,,],[,,],[,,]]",
-        "[,,]",
-        "det()",
-        "inv()",
-        "transpose()",
-        "dot(,)",
-        "cross(,)",
-        "trace()",
-        "adj()",
-        "unit()",
-        "eigenval()",
-    ],
-];
-
-#[derive(Clone, Copy, PartialEq)]
-enum Menu {
-    None,
-    Toolbox,
-    Category(usize),
-    Variables,
-}
-
 fn main() -> u32 {
-    let items = Lang::En.lists("calculation.toolbox_items");
-    assert!(
-        items.len() == TOOLBOX.len()
-            && items
-                .iter()
-                .zip(TOOLBOX)
-                .all(|(labels, snippets)| labels.len() == snippets.len())
-    );
     let angle = librecalc_abi::setting(setting::ANGLE_UNIT)
         .unwrap_or(0)
         .min(2) as usize;
@@ -121,8 +55,11 @@ fn main() -> u32 {
     };
     // The calculation picked in the history, and which part: 0 its expression, 1 its result,
     // 2 its approximation.
-    let (mut input, mut selected, mut menu) =
-        (Editor::default(), None::<(usize, usize)>, Menu::None);
+    let (mut input, mut selected, mut toolbox) = (
+        Editor::default(),
+        None::<(usize, usize)>,
+        Toolbox::default(),
+    );
     let mut added = false;
     graphite_ui::run(|ui| {
         let s = Lang::current();
@@ -133,7 +70,7 @@ fn main() -> u32 {
             ui.held(Key::AlphaOn) || ui.held(Key::AlphaLock),
         );
         let mut calculate = false;
-        if menu != Menu::None {
+        if toolbox.is_open() {
             // The open menu takes the keys.
         } else if ui.take_cut() {
             match selected.and_then(|(row, at)| part(&history[row], at)) {
@@ -209,13 +146,17 @@ fn main() -> u32 {
                 None => calculate = true,
             }
         } else if !alpha && ui.take(Key::Backspace) {
-            if selected.take().is_none() {
+            if let Some((row, at)) = selected {
+                history.remove(row);
+                heights.remove(row);
+                saved::save_history(&history);
+                let last = history.len().checked_sub(1);
+                selected = last.map(|last| (row.min(last), at.min(1)));
+            } else {
                 input.backspace()
             }
-        } else if !alpha && ui.take(Key::Toolbox) {
-            menu = Menu::Toolbox;
-        } else if !alpha && !shift && ui.take(Key::Var) {
-            menu = Menu::Variables;
+        } else if ui.pressed(Key::Toolbox) || ui.pressed(Key::Var) {
+            toolbox.keys(ui);
         } else if !alpha && ui.take(Key::XNT) {
             let next = match input.before() {
                 Some('x') => "n",
@@ -246,17 +187,18 @@ fn main() -> u32 {
             let line = input.text();
             let line = line.trim();
             let (expr, name) = match line
-                .split_once("->")
+                .split_once('→')
                 .map(|(expr, name)| (expr.trim(), name.trim()))
             {
                 Some((expr, name)) if matches!(name.as_bytes(), [b'A'..=b'Z']) => {
                     (expr, Some(name))
                 }
+                Some((expr, name)) if function_name(name).is_some() => (expr, Some(name)),
                 _ => (line, None),
             };
             let eval = |text: &str| {
                 let mut out = [0; 1024];
-                eigenmath::eval(text, &mut out)
+                eigenmath::eval(&shared::expand(text), &mut out)
                     .map(|length| String::from_utf8_lossy(&out[..length]).into_owned())
             };
             let result = eval(expr)
@@ -278,7 +220,19 @@ fn main() -> u32 {
                         .filter(|approx| approx != exact)
                 })
                 .unwrap_or_default();
+            let lists = expr.contains('{') && !expr.contains('[');
+            let braces = |text: String| match lists {
+                true => text.replace('[', "{").replace(']', "}"),
+                false => text,
+            };
+            let (result, approx) = (result.map(braces), braces(approx));
+            let function = name.and_then(function_name);
+            let result = match (result, function) {
+                (Ok(exact), Some(function)) => define(function, expr, &exact).map(|()| exact),
+                (result, _) => result,
+            };
             if let Ok(exact) = &result {
+                let name = name.filter(|_| function.is_none());
                 for name in core::iter::once("Ans").chain(name) {
                     // A value Eigenmath can't read back, like `x = 2, y = 3`, isn't stored:
                     // this app and the others keep the same, previous value.
@@ -306,7 +260,7 @@ fn main() -> u32 {
             ["RAD", "DEG", "GRAD"][angle]
         ));
         let theme = ui.theme;
-        if menu == Menu::None {
+        if !toolbox.is_open() {
             ui.focus = selected.map_or(history.len(), |(row, _)| row);
         }
         ui.column().grow(1).padding(6, 4).show(|ui| {
@@ -362,59 +316,40 @@ fn main() -> u32 {
             });
         });
 
-        let opened = menu;
-        match menu {
-            Menu::None => {}
-            Menu::Toolbox => ui
-                .menu(
-                    s.t("calculation.toolbox"),
-                    s.list("calculation.toolbox_categories"),
-                )
-                .on_change(|picked| {
-                    menu = picked.map_or(Menu::None, Menu::Category);
-                }),
-            Menu::Category(index) => ui
-                .menu(
-                    s.list("calculation.toolbox_categories")[index],
-                    s.lists("calculation.toolbox_items")[index],
-                )
-                .on_change(|picked| {
-                    menu = Menu::None;
-                    if picked.is_none() {
-                        menu = Menu::Toolbox;
-                    }
-                    if let Some(snippet) = picked.map(|item| TOOLBOX[index][item]) {
-                        input.type_str(snippet);
-                        for _ in snippet
-                            .find([',', ')', ']'])
-                            .map_or("", |start| &snippet[start..])
-                            .chars()
-                        {
-                            input.horizontal(false);
-                        }
-                    }
-                }),
-            Menu::Variables => {
-                let names = shared::VARIABLES;
-                ui.menu(s.t("calculation.variables"), &names)
-                    .on_change(|picked| {
-                        menu = Menu::None;
-                        if let Some(name) = picked {
-                            input.type_str(names[name])
-                        }
-                    });
-            }
-        }
-        match (opened, menu) {
-            (Menu::Toolbox, Menu::Category(_)) => ui.set_focus(0),
-            (Menu::Category(index), Menu::Toolbox) => ui.set_focus(history.len() + 1 + index),
-            _ => {}
+        if let Some(snippet) = toolbox.show(ui, true, &[]) {
+            input.insert(&snippet);
         }
         // Typing deselects the history row.
         if input.text() != before {
             selected = None;
         }
     })
+}
+
+fn function_name(text: &str) -> Option<&str> {
+    let name = text.strip_suffix("(x)")?;
+    shared::FUNCTIONS.contains(&name).then_some(name)
+}
+
+fn define(name: &str, typed: &str, exact: &str) -> Result<(), usize> {
+    let itself = typed.contains(&format!("{name}("));
+    let typed = if itself {
+        shared::expand(typed)
+    } else {
+        typed.into()
+    };
+    let valid = |text: &&str| {
+        let constant = |name: &str| (name != "y").then_some(1.0);
+        let names = Names {
+            variables: &["x"],
+            functions: &shared::FUNCTIONS,
+            constant: Some(&constant),
+        };
+        librecalc_numeric::parse(text, &names, Angle::Rad).is_ok()
+    };
+    let text = [typed.as_str(), exact].into_iter().find(valid);
+    shared::set_function(name, text.ok_or(MathErr::InvalidArgCount as usize - 1)?);
+    Ok(())
 }
 
 struct Card {
@@ -464,6 +399,31 @@ impl Card {
             result.push(Item::Char('≈'));
             result.extend(editor::parse(&shown(approx)));
         }
+        let wide = |item: &Item| {
+            let grid = matches!(
+                item,
+                Item::Node(editor::Kind::Matrix(_) | editor::Kind::List, _)
+            );
+            let alone = core::slice::from_ref(item);
+            grid && editor::draw(alone, None, &style(0, false)).width > 286
+        };
+        let mut expression = editor::parse(expr);
+        if expression.iter().any(wide) {
+            expression = editor::flat(expression);
+        }
+        if result[split..].iter().any(wide) {
+            let approximation = result.split_off(split);
+            result.extend(editor::flat(approximation));
+        }
+        let split = if result[..split].iter().any(wide) {
+            let approximation = result.split_off(split);
+            result = editor::flat(result);
+            let split = result.len();
+            result.extend(approximation);
+            split
+        } else {
+            split
+        };
         // Lines that fit the card, in the color of part `at`.
         let lines = |items: &[Item], at, input| {
             let ranges = editor::wrap(items, 288, &style(0, input));
@@ -476,7 +436,7 @@ impl Card {
         // The expression on the left, then the result on the right, with where each
         // of the three parts is for the focus box.
         let (mut shapes, mut boxes, mut y) = (Vec::new(), [Rect::default(); 3], 8);
-        for (_, line) in lines(&editor::parse(expr), 0, true) {
+        for (_, line) in lines(&expression, 0, true) {
             boxes[0] = union(
                 boxes[0],
                 Rect {

@@ -55,7 +55,7 @@ impl Inputs {
 
     fn decode(data: &[u8]) -> Option<Self> {
         let (&[format, law, kind], mut rest) = data.split_first_chunk()?;
-        if format != FORMAT || law as usize >= Law::ALL.len() || kind as usize >= Kind::ALL.len() {
+        if format != FORMAT || law as usize >= Law::ALL.len() {
             return None;
         }
         let mut text = || {
@@ -72,7 +72,7 @@ impl Inputs {
         Some(Inputs {
             law: law.into(),
             parameters,
-            kind: kind.into(),
+            kind: usize::from(kind) % Kind::ALL.len(),
             a,
             b,
             p,

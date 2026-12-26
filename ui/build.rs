@@ -12,7 +12,7 @@ const FONTS: [(&str, &str, f32); 8] = [
     ("Code", "JetBrainsMono-Medium", 13.0),
     ("CodeSmall", "JetBrainsMono-Medium", 11.0),
 ];
-const EXTRA: &str = "ΔΩπ∂∅∏∑−√∞∫≈≠≤≥←→↑↓▶ᴇ⁰⁴⁵⁶⁷⁸⁹⁻—"; //for math and chemistry to properly work
+const EXTRA: &str = "ΔΩπ∂∅∏∑−√∞∫≈≠≤≥←→↑↓▶▼ᴇ⁰⁴⁵⁶⁷⁸⁹⁻—"; //for math and chemistry to properly work
 const ICON_SIZES: [f32; 3] = [16.0, 20.0, 24.0];
 const ICONS: [(&str, char); 44] = [
     ("BatteryFull", '\u{e055}'),
@@ -61,6 +61,63 @@ const ICONS: [(&str, char); 44] = [
     ("File", '\u{e0c0}'),
 ];
 
+struct Bitmap {
+    width: usize,
+    height: usize,
+    left: i32,
+    bottom: i32,
+    coverage: Vec<u8>,
+}
+
+fn bitmap(font: &fontdue::Font, character: char, size: f32, align: bool) -> Bitmap {
+    const FINE: i32 = 8;
+    if !align {
+        let (metrics, coverage) = font.rasterize(character, size);
+        return Bitmap {
+            width: metrics.width,
+            height: metrics.height,
+            left: metrics.xmin,
+            bottom: metrics.ymin,
+            coverage,
+        };
+    }
+    let (fine, dots) = font.rasterize(character, size * FINE as f32);
+    let (wide, tall) = (fine.width as i32, fine.height as i32);
+    let shifted = |shift: i32| {
+        let from = fine.xmin + shift;
+        let left = from.div_euclid(FINE);
+        let width = (from + wide + FINE - 1).div_euclid(FINE) - left;
+        let bottom = fine.ymin.div_euclid(FINE);
+        let top = (fine.ymin + tall + FINE - 1).div_euclid(FINE);
+        let height = top - bottom;
+        let mut sums = vec![0u32; (width * height) as usize];
+        for y in 0..tall {
+            let row = top - 1 - (fine.ymin + tall - 1 - y).div_euclid(FINE);
+            for x in 0..wide {
+                let column = (from + x).div_euclid(FINE) - left;
+                let dot = dots[(y * wide + x) as usize];
+                sums[(row * width + column) as usize] += u32::from(dot);
+            }
+        }
+        let area = (FINE * FINE) as u32;
+        Bitmap {
+            width: width as usize,
+            height: height as usize,
+            left,
+            bottom,
+            coverage: sums.into_iter().map(|sum| (sum / area) as u8).collect(),
+        }
+    };
+    let sharpness = |shift: i32| {
+        let coverage = shifted(shift).coverage.into_iter();
+        let total: f32 = coverage.map(|value| f32::from(value).powi(2)).sum();
+        total * (1.0 - 0.01 * shift.abs() as f32)
+    };
+    let shifts = -FINE / 2..=FINE / 2;
+    let best = shifts.max_by(|&a, &b| sharpness(a).total_cmp(&sharpness(b)));
+    shifted(best.unwrap_or(0))
+}
+
 fn rasterize(path: &str, size: f32, characters: impl Iterator<Item = char>) -> String {
     println!("cargo:rerun-if-changed={path}");
     let font = fontdue::Font::from_bytes(fs::read(path).unwrap(), Default::default()).unwrap();
@@ -90,19 +147,23 @@ fn rasterize(path: &str, size: f32, characters: impl Iterator<Item = char>) -> S
             font.has_glyph(drawn) || drawn == '\u{ad}',
             "{path} has no {drawn:?}"
         );
-        let (metrics, coverage) = font.rasterize(drawn, size);
-        let top = line.ascent.round() as i32 - metrics.ymin - metrics.height as i32;
+        let advance = font.metrics(drawn, size).advance_width.round();
+        let align = path.contains("Jakarta") && size < 24.0;
+        let advance = advance + f32::from(u8::from(align && character == ' '));
+        let glyph = bitmap(&font, drawn, size, align);
+        let top = line.ascent.round() as i32 - glyph.bottom - glyph.height as i32;
         write!(
             glyphs,
             "Glyph {{ width: {}, height: {}, left: {}, top: {top}, advance: {}, start: {} }}, ",
-            metrics.width,
-            metrics.height,
-            metrics.xmin,
-            metrics.advance_width.round(),
+            glyph.width,
+            glyph.height,
+            glyph.left,
+            advance,
             bits.len()
         )
         .unwrap();
-        let nibbles: Vec<u8> = coverage
+        let nibbles: Vec<u8> = glyph
+            .coverage
             .iter()
             .map(|&value| (u16::from(value) * 15 / 255) as u8)
             .collect();

@@ -192,6 +192,9 @@ struct Element {
 #[derive(Default)]
 pub struct Ui {
     pub theme: Theme,
+    pub tight: bool,
+    pub locked: bool,
+    pub select_all: bool,
     elements: Vec<Element>,
     commands: Vec<Command>,
     pub(crate) targets: Vec<(Rect, Rect)>,
@@ -234,6 +237,9 @@ pub struct Ui {
     unsaved: Unsaved,
     pub(crate) math_input: Option<crate::widgets::MathInput>,
     pub(crate) math_seen: bool,
+    pub(crate) toolbox: crate::Toolbox,
+    extras: Vec<(String, &'static str)>,
+    command: Option<String>,
 }
 
 /// The warning that an app's data couldn't be stored, shown once until the app closes.
@@ -342,6 +348,9 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
         ) = (ui.theme.text, 0, 0, 0, SCREEN, false, u64::MAX);
         ui.commands.clear();
         ui.math_seen = false;
+        if !ui.toolbox.is_open() {
+            ui.extras.clear();
+        }
         if let Some(mut input) = ui.math_input.take() {
             if input.field == ui.focus {
                 let before = input.editor.text();
@@ -372,6 +381,7 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
                 return;
             }
             app(ui);
+            ui.show_toolbox();
             let Some((failed, error)) = ui.failed else {
                 return;
             };
@@ -911,7 +921,7 @@ impl Ui {
         placeholder: &str,
         editor: &editor::Editor,
     ) -> Response {
-        let focused = self.focusables == self.focus;
+        let focused = self.focusables == self.focus && !self.locked;
         let style = editor::Style {
             text: self.theme.text,
             faint: self.theme.secondary,
@@ -1031,6 +1041,58 @@ impl Ui {
         self.repaint_at = self
             .repaint_at
             .min(self.now.saturating_add(milliseconds.saturating_mul(1_000)));
+    }
+
+    pub fn toolbox_extras(&mut self, extras: &[(&str, &'static str)]) {
+        if self.toolbox.is_open() {
+            return;
+        }
+        let extras = extras.iter().map(|&(label, snippet)| (label.into(), snippet));
+        self.extras.extend(extras);
+    }
+
+    pub fn take_command(&mut self, command: &str) -> bool {
+        self.command.take_if(|found| found == command).is_some()
+    }
+
+    #[shared("librecalc_ui_show_toolbox", Ui)]
+    fn show_toolbox(&mut self) {
+        if !self.toolbox.is_open() {
+            return;
+        }
+        let extras = core::mem::take(&mut self.extras);
+        let items: Vec<(&str, &str)> = extras.iter().map(|item| (item.0.as_str(), item.1)).collect();
+        let mut toolbox = self.toolbox;
+        let picked = toolbox.show(self, false, &items);
+        self.toolbox = toolbox;
+        self.extras = extras;
+        let Some(snippet) = picked else { return };
+        if snippet.starts_with('#') {
+            self.command = Some(snippet);
+        } else if let Some(input) = &mut self.math_input {
+            input.editor.insert(&snippet);
+            input.dirty = true;
+        }
+        self.repaint_after(0);
+    }
+
+    pub(crate) fn focus_menu(&mut self, focus: usize) {
+        (self.focus, self.motion, self.chosen) = (focus, 0, true);
+        self.scrolls.clear();
+    }
+
+    pub fn next_focus(&self) -> usize {
+        self.focusables
+    }
+
+    pub fn typing(&self) -> bool {
+        let shift = self.held(Key::ShiftOn);
+        let alpha = self.held(Key::AlphaOn) || self.held(Key::AlphaLock);
+        let opens = !shift && (self.pressed(Key::Toolbox) || self.pressed(Key::Var));
+        let pastes = shift && self.pressed(Key::Toolbox);
+        opens || pastes || (0..64).any(|key| {
+            self.keys >> key & 1 != 0 && key_text(key, shift, alpha, InputMode::Math).is_some()
+        })
     }
 
     pub fn insert(&mut self, text: &str) {

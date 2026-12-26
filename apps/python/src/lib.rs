@@ -408,7 +408,7 @@ fn main() -> u32 {
             }
             Popup::Toolbox => {
                 let mut picked_category = false;
-                ui.menu(s.t("python.toolbox"), s.list("python.toolbox_categories"))
+                ui.submenus(s.t("python.toolbox"), s.list("python.toolbox_categories"))
                     .on_change(|picked| {
                         picked_category = picked.is_some();
                         popup = picked.map_or(Popup::None, Popup::Category);

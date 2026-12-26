@@ -89,6 +89,90 @@ pub fn variables() -> Vec<(String, String)> {
         .collect()
 }
 
+const GRAPHER: &[u8] = b"grapher/state";
+pub const FUNCTIONS: [&str; 6] = ["f", "g", "h", "p", "q", "r"];
+
+type Entry = (bool, String);
+
+fn entries() -> Option<(Vec<Entry>, &'static [u8])> {
+    let (&1, mut rest) = librecalc_abi::store_get(GRAPHER).ok()?.split_first()? else {
+        return None;
+    };
+    let mut entries = Vec::new();
+    for _ in FUNCTIONS {
+        let (&[visible, low, high], tail) = rest.split_first_chunk::<3>()?;
+        let (text, tail) = tail.split_at_checked(u16::from_le_bytes([low, high]).into())?;
+        entries.push((visible != 0, String::from_utf8(text.into()).ok()?));
+        rest = tail;
+    }
+    Some((entries, rest))
+}
+
+pub fn explicit(text: &str) -> Option<&str> {
+    let body = match text.split_once('=') {
+        None => text,
+        Some((left, right)) => {
+            let (left, right) = (left.trim(), right.trim());
+            let is_y = |side: &str| {
+                let name = side.strip_suffix("(x)");
+                side == "y" || name.is_some_and(|name| FUNCTIONS.contains(&name))
+            };
+            match (is_y(left), is_y(right)) {
+                (true, _) => right,
+                (_, true) => left,
+                _ => return None,
+            }
+        }
+    };
+    let whole = !body.trim().is_empty() && !body.contains(['y', '=', '<', '>']);
+    whole.then_some(body)
+}
+
+#[shared("librecalc_function_get")]
+pub fn function(name: &str) -> Option<String> {
+    let index = FUNCTIONS.iter().position(|&known| known == name)?;
+    explicit(&entries()?.0[index].1).map(String::from)
+}
+
+#[shared("librecalc_functions")]
+pub fn functions() -> Vec<(String, String)> {
+    let named = |name: &&str| Some((String::from(*name), function(name)?));
+    FUNCTIONS.iter().filter_map(named).collect()
+}
+
+#[shared("librecalc_function_set")]
+pub fn set_function(name: &str, text: &str) {
+    let Some(index) = FUNCTIONS.iter().position(|&known| known == name) else {
+        return;
+    };
+    let (mut entries, rest) = match entries() {
+        Some((entries, rest)) => (entries, Vec::from(rest)),
+        None => {
+            let window = [-10.0f64, 10.0, -5.0625, 5.0625];
+            let mut rest: Vec<u8> = window
+                .iter()
+                .flat_map(|limit| limit.to_le_bytes())
+                .collect();
+            rest.extend(b"\x01\x000\x01\x001");
+            (vec![(false, String::new()); FUNCTIONS.len()], rest)
+        }
+    };
+    entries[index] = (true, text.into());
+    let mut out = vec![1];
+    for (visible, text) in &entries {
+        out.push(u8::from(*visible));
+        out.extend((text.len() as u16).to_le_bytes());
+        out.extend(text.as_bytes());
+    }
+    out.extend(rest);
+    save(GRAPHER, &out);
+}
+
+#[shared("librecalc_expand")]
+pub fn expand(text: &str) -> String {
+    librecalc_numeric::expand(text, &function)
+}
+
 #[shared("librecalc_copy")]
 pub fn copy(text: &str) {
     let mut end = text.len().min(librecalc_abi::CLIPBOARD_SIZE);
@@ -119,5 +203,21 @@ impl crate::Ui {
         (self.held(Key::ShiftOn) && self.take(Key::Toolbox))
             .then(paste)
             .flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_functions() {
+        assert_eq!(explicit("2x+1"), Some("2x+1"));
+        assert_eq!(explicit("y=2x"), Some("2x"));
+        assert_eq!(explicit("x^2 = y"), Some("x^2"));
+        assert_eq!(explicit("g(x)=sin(x)"), Some("sin(x)"));
+        for text in ["", "x=3", "y^2", "x^2+y^2=1", "y=x*y", "y<2x", "y=x=2"] {
+            assert_eq!(explicit(text), None, "{text}");
+        }
     }
 }

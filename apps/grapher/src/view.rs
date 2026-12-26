@@ -6,7 +6,9 @@ use crate::problem_text;
 use crate::space::{ENTRIES, Entry, Kind, N, POINTS, Scene, classify, entry_color, sin_cos};
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use graphite_plot::{Plot, Window};
-use graphite_ui::{Align, Command, Font, Mesh, Shape, Ui, color::*, editor::Editor, text_size};
+use graphite_ui::{
+    Align, Command, Font, Mesh, Shape, Toolbox, Ui, color::*, editor::Editor, text_size,
+};
 use librecalc_i18n::Lang;
 use librecalc_numeric::{Angle, format as show};
 use n0120_hardware::{
@@ -94,6 +96,7 @@ pub struct View {
     scene: Option<Scene>,
     picture: Option<Picture>,
     angle: Angle,
+    toolbox: Toolbox,
 }
 
 fn blend(from: u16, to: u16, t: f32) -> u16 {
@@ -265,6 +268,7 @@ impl View {
             scene: None,
             picture: None,
             angle,
+            toolbox: Toolbox::default(),
         }
     }
 
@@ -294,7 +298,20 @@ impl View {
         self.recompute();
     }
 
+    pub fn menus(&mut self, ui: &mut Ui, changed: &mut bool) {
+        let solid = Lang::current().t("grapher.revolution");
+        if let Some(snippet) = self.toolbox.show(ui, false, &[(solid, SOLID)]) {
+            let row = &mut self.rows[self.row];
+            row.editor.insert(&snippet);
+            row.compile(self.angle);
+            *changed = true;
+        }
+    }
+
     pub fn keys(&mut self, ui: &mut Ui, changed: &mut bool) -> bool {
+        if self.toolbox.is_open() {
+            return false;
+        }
         if self.graph {
             self.graph_keys(ui, changed);
             return false;
@@ -303,12 +320,7 @@ impl View {
         let row = &mut self.rows[self.row];
         let before = row.editor.text();
         row.editor.keys(ui);
-        if ui.take(Key::Toolbox) {
-            row.editor.type_str(SOLID);
-            for _ in 0..SOLID.len() - "rev(".len() {
-                row.editor.horizontal(false);
-            }
-        }
+        self.toolbox.keys(ui);
         while let Some(text) = ui.typed(InputMode::Math) {
             row.editor.type_str(text);
         }
@@ -381,7 +393,7 @@ impl View {
     pub fn hints(&self) -> Vec<(&'static str, &'static str)> {
         if !self.graph {
             return [
-                ("Toolbox", "grapher.solid"),
+                ("Toolbox", "calculation.toolbox"),
                 ("EXE", "grapher.open"),
                 ("Back", "grapher.back_tabs"),
             ]

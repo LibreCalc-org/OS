@@ -35,6 +35,7 @@
     "cancel": "Annuleren"
   },
   "calculation": {
+    "nothing_stored": "Er is nog niets opgeslagen. SHIFT ^ typt →: gebruik 5→A voor een waarde of 2x→f(x) voor een functie.",
     "toolbox": "Gereedschap",
     "variables": "Opgeslagen variabelen",
     "toolbox_categories": [
@@ -47,70 +48,70 @@
     ],
     "toolbox_items": [
       [
-        "Afgeleide d/dx(f, x)",
-        "Afgeleide in een punt f'(a)",
-        "Integraal ∫(f, x, a, b)",
-        "Som ∑(f, n, a, b)",
-        "Product ∏(f, n, a, b)",
-        "n-de afgeleide derivn(f, x, n)",
-        "Raaklijn in a: tangent(f, x, a)",
-        "Limiet lim(f, x, a)",
-        "Limiet naar oneindig lim(f, x, inf)"
+        "Afgeleide in een punt",
+        "Integraal",
+        "Som",
+        "Product",
+        "n-de afgeleide",
+        "Raaklijn in a",
+        "Limiet",
+        "Limiet naar oneindig"
       ],
       [
-        "Modulus |z|: abs(z)",
-        "Argument arg(z)",
-        "Reëel deel Re(z)",
-        "Imaginair deel Im(z)",
-        "Geconjugeerde conj(z)",
-        "Poolvorm polar(z)",
-        "Cartesische vorm rect(z)"
+        "Modulus",
+        "Argument",
+        "Reëel deel",
+        "Imaginair deel",
+        "Geconjugeerde",
+        "Poolvorm",
+        "Cartesische vorm"
       ],
       [
-        "GGD(a, b)",
-        "KGV(a, b)",
-        "Combinaties nCr(n, k)",
-        "Variaties nPr(n, k)",
-        "Faculteit n!",
-        "Naar beneden afronden floor(x)",
-        "Naar boven afronden ceil(x)"
+        "GGD",
+        "KGV",
+        "Combinaties",
+        "Variaties",
+        "Faculteit",
+        "Naar beneden afronden",
+        "Naar boven afronden"
       ],
       [
-        "Logaritme met grondtal b: logb(b, x)",
-        "n-de machtswortel: root(n, x)",
-        "Sinus hyperbolicus sinh(x)",
-        "Cosinus hyperbolicus cosh(x)",
-        "Tangens hyperbolicus tanh(x)",
-        "Absolute waarde abs(x)"
+        "Logaritme, grondtal b",
+        "n-de machtswortel",
+        "Sinus hyperbolicus",
+        "Cosinus hyperbolicus",
+        "Tangens hyperbolicus",
+        "Absolute waarde"
       ],
       [
-        "Vereenvoudigen simplify(expr)",
-        "Uitwerken expand(expr)",
-        "Ontbinden factor(expr)",
-        "Oplossen solve(vgl, x)",
-        "Primitieve int(f, x)",
-        "Taylor taylor(f, x, n)",
-        "Stelsel solve(vgl1, vgl2, x, y)",
-        "Gelijknamig maken rationalize()",
-        "Teller numerator(f)",
-        "Noemer denominator(f)",
-        "Numerieke nulpunten nroots(p, x)",
-        "Substitueren subst(f, x, a)",
-        "Decimale waarde float(expr)"
+        "Vereenvoudigen",
+        "Uitwerken",
+        "Ontbinden",
+        "Oplossen",
+        "Afgeleide",
+        "Primitieve",
+        "Taylor",
+        "Stelsel",
+        "Gelijknamig maken",
+        "Teller",
+        "Noemer",
+        "Numerieke nulpunten",
+        "Substitueren",
+        "Decimale waarde"
       ],
       [
-        "2x2-matrix [[a,b],[c,d]]",
+        "2x2-matrix",
         "3x3-matrix",
-        "Vector [a,b,c]",
-        "Determinant det(M)",
-        "Inverse inv(M)",
-        "Getransponeerde transpose(M)",
-        "Matrixproduct dot(A, B)",
-        "Uitproduct cross(u, v)",
-        "Spoor trace(M)",
-        "Geadjugeerde adj(M)",
-        "Eenheidsmatrix unit(n)",
-        "Eigenwaarden eigenval(M)"
+        "Vector",
+        "Determinant",
+        "Inverse",
+        "Getransponeerde",
+        "Matrixproduct",
+        "Uitproduct",
+        "Spoor",
+        "Geadjugeerde",
+        "Eenheidsmatrix",
+        "Eigenwaarden"
       ]
     ],
     "errors": [
@@ -442,6 +443,8 @@
     ]
   },
   "grapher": {
+    "new": "Nieuw",
+    "revolution": "Omwentelingslichaam rev(f, x, a, b)",
     "results": "Resultaten",
     "searching": "Zoeken...",
     "tools": "Gereedschap",
@@ -457,7 +460,6 @@
     "quit": "Afsluiten",
     "options": "Opties",
     "next": "Volgende",
-    "empty": "Leeg",
     "hidden": "Verborgen",
     "syntax": "Syntaxfout",
     "unknown": "Onbekende naam: {name}",
@@ -532,7 +534,6 @@
     "open": "Openen",
     "quit": "Sluiten",
     "tabs": "Tabbladen",
-    "insert": "Invoegen",
     "change": "Wijzigen",
     "scroll": "Scrollen",
     "zoom": "Zoom",
@@ -627,24 +628,6 @@
     "hint_graph": "Grafiek"
   },
   "solver": {
-    "polynomial": "Veelterm",
-    "polynomial_info": "Nulpunten",
-    "linear": "Lineair stelsel",
-    "linear_info": "2 of 3 onbekenden",
-    "equation": "Vergelijking",
-    "equation_info": "f(x) = g(x)",
-    "degree": "Graad",
-    "degrees": [
-      "Graad 2",
-      "Graad 3",
-      "Graad 4",
-      "Graad 5"
-    ],
-    "unknowns": "Onbekenden",
-    "sizes": [
-      "2 onbekenden",
-      "3 onbekenden"
-    ],
     "solve": "Oplossen",
     "solutions": "Oplossingen",
     "discriminant": "Discriminant",
@@ -659,24 +642,30 @@
       "vijfvoudig"
     ],
     "interval": "Zoekinterval",
-    "leading_zero": "De hoogste coëfficiënt is 0.",
     "invalid": "Ongeldige waarde:",
     "no_solution": "Geen oplossing.",
     "infinite": "Oneindig veel oplossingen.",
     "no_root": "Geen oplossing in dit interval.",
     "always": "Elke x in dit interval is een oplossing.",
     "more": "Alleen de eerste 100 oplossingen staan hier.",
-    "bad_interval": "x min moet kleiner zijn dan x max.",
-    "empty": "Typ een vergelijking in x.",
+    "bad_interval": "min moet kleiner zijn dan max.",
+    "empty": "Typ minstens één vergelijking.",
     "syntax": "Syntaxfout.",
     "unknown": "Onbekende naam:",
     "too_complex": "De uitdrukking is te complex.",
     "equals": "Gebruik = maar één keer.",
-    "equals_key": "SHIFT π typt =",
     "stored": "Opgeslagen in Ans",
     "copied": "Gekopieerd",
     "hint_back": "Terug",
-    "hint_ans": "Naar Ans"
+    "hint_ans": "Naar Ans",
+    "add": "Vergelijking toevoegen",
+    "templates": "Sjablonen",
+    "all": "Alle oplossingen",
+    "used": "(opgeslagen waarde)",
+    "too_many": "Hoogstens 6 onbekenden.",
+    "underdetermined": "Niet oplosbaar: een niet-lineair stelsel mag hoogstens 3 onbekenden hebben en minstens evenveel vergelijkingen.",
+    "searched": "Onbekenden gezocht in het interval. Er kunnen meer oplossingen zijn.",
+    "none_inside": "Geen oplossing gevonden met de onbekenden in het interval."
   },
   "probability": {
     "continuous": "Continu",
@@ -707,18 +696,7 @@
     "integer": "{} moet een geheel getal ≥ 0 zijn",
     "probability": "{} moet tussen 0 en 1 liggen",
     "order": "a moet kleiner zijn dan b",
-    "calculate": "Berekenen",
-    "kinds": [
-      "P(X ≤ a)",
-      "P(a ≤ X ≤ b)",
-      "P(X ≥ a)",
-      "Invers: P(X ≤ a) = p"
-    ],
-    "to_ans": "OK: opslaan in Ans",
-    "stored": "Opgeslagen in Ans",
-    "change": "Wijzigen",
-    "back": "Terug",
-    "type": "Soort"
+    "impossible": "Geen grens geeft deze kans"
   },
   "python": {
     "toolbox": "Gereedschapskist",
@@ -757,7 +735,7 @@
     "no_memory": "Niet genoeg geheugen om Python te starten"
   },
   "browser": {
-    "quality": "Beeldkwaliteit",
+    "quality": "Kwaliteit",
     "quality_fast": "Snel (JPEG 60)",
     "quality_balanced": "Gebalanceerd (JPEG 85)",
     "quality_sharp": "Scherp (JPEG 100)",

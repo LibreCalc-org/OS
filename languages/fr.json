@@ -35,6 +35,7 @@
     "cancel": "Annuler"
   },
   "calculation": {
+    "nothing_stored": "Rien n'est stocké. SHIFT ^ tape → : 5→A stocke une valeur, 2x→f(x) une fonction.",
     "toolbox": "Boîte à outils",
     "variables": "Variables stockées",
     "toolbox_categories": [
@@ -47,70 +48,70 @@
     ],
     "toolbox_items": [
       [
-        "Dérivée d/dx(f, x)",
-        "Nombre dérivé f'(a)",
-        "Intégrale ∫(f, x, a, b)",
-        "Somme ∑(f, n, a, b)",
-        "Produit ∏(f, n, a, b)",
-        "Dérivée n-ième derivn(f, x, n)",
-        "Tangente en a : tangent(f, x, a)",
-        "Limite lim(f, x, a)",
-        "Limite en l'infini lim(f, x, inf)"
+        "Nombre dérivé",
+        "Intégrale",
+        "Somme",
+        "Produit",
+        "Dérivée n-ième",
+        "Tangente en a",
+        "Limite",
+        "Limite en l'infini"
       ],
       [
-        "Module |z| : abs(z)",
-        "Argument arg(z)",
-        "Partie réelle Re(z)",
-        "Partie imaginaire Im(z)",
-        "Conjugué conj(z)",
-        "Forme exponentielle polar(z)",
-        "Forme algébrique rect(z)"
+        "Module",
+        "Argument",
+        "Partie réelle",
+        "Partie imaginaire",
+        "Conjugué",
+        "Forme exponentielle",
+        "Forme algébrique"
       ],
       [
-        "PGCD(a, b)",
-        "PPCM(a, b)",
-        "Combinaison nCr(n, k)",
-        "Arrangement nPr(n, k)",
-        "Factorielle n!",
-        "Partie entière floor(x)",
-        "Plafond ceil(x)"
+        "PGCD",
+        "PPCM",
+        "Combinaison",
+        "Arrangement",
+        "Factorielle",
+        "Partie entière",
+        "Plafond"
       ],
       [
-        "Logarithme base b : logb(b, x)",
-        "Racine n-ième : root(n, x)",
-        "Sinus hyperbolique sinh(x)",
-        "Cosinus hyperbolique cosh(x)",
-        "Tangente hyperbolique tanh(x)",
-        "Valeur absolue abs(x)"
+        "Logarithme de base b",
+        "Racine n-ième",
+        "Sinus hyperbolique",
+        "Cosinus hyperbolique",
+        "Tangente hyperbolique",
+        "Valeur absolue"
       ],
       [
-        "Simplifier simplify(expr)",
-        "Développer expand(expr)",
-        "Factoriser factor(expr)",
-        "Résoudre solve(eq, x)",
-        "Primitive int(f, x)",
-        "Taylor taylor(f, x, n)",
-        "Système solve(éq1, éq2, x, y)",
-        "Même dénominateur rationalize()",
-        "Numérateur numerator(f)",
-        "Dénominateur denominator(f)",
-        "Racines approchées nroots(p, x)",
-        "Substituer subst(f, x, a)",
-        "Valeur approchée float(expr)"
+        "Simplifier",
+        "Développer",
+        "Factoriser",
+        "Résoudre",
+        "Dérivée",
+        "Primitive",
+        "Taylor",
+        "Système",
+        "Même dénominateur",
+        "Numérateur",
+        "Dénominateur",
+        "Racines approchées",
+        "Substituer",
+        "Valeur approchée"
       ],
       [
-        "Matrice 2x2 [[a,b],[c,d]]",
+        "Matrice 2x2",
         "Matrice 3x3",
-        "Vecteur [a,b,c]",
-        "Déterminant det(M)",
-        "Inverse inv(M)",
-        "Transposée transpose(M)",
-        "Produit matriciel dot(A, B)",
-        "Produit vectoriel cross(u, v)",
-        "Trace trace(M)",
-        "Comatrice transposée adj(M)",
-        "Matrice identité unit(n)",
-        "Valeurs propres eigenval(M)"
+        "Vecteur",
+        "Déterminant",
+        "Inverse",
+        "Transposée",
+        "Produit matriciel",
+        "Produit vectoriel",
+        "Trace",
+        "Comatrice transposée",
+        "Matrice identité",
+        "Valeurs propres"
       ]
     ],
     "errors": [
@@ -442,6 +443,8 @@
     ]
   },
   "grapher": {
+    "new": "Nouveau",
+    "revolution": "Solide de révolution rev(f, x, a, b)",
     "results": "Résultats",
     "searching": "Recherche...",
     "tools": "Outils",
@@ -457,7 +460,6 @@
     "quit": "Quitter",
     "options": "Options",
     "next": "Suivante",
-    "empty": "Vide",
     "hidden": "Masquée",
     "syntax": "Erreur de syntaxe",
     "unknown": "Nom inconnu : {name}",
@@ -532,7 +534,6 @@
     "open": "Ouvrir",
     "quit": "Quitter",
     "tabs": "Onglets",
-    "insert": "Insérer",
     "change": "Modifier",
     "scroll": "Défiler",
     "zoom": "Zoom",
@@ -627,24 +628,6 @@
     "hint_graph": "Graphique"
   },
   "solver": {
-    "polynomial": "Polynôme",
-    "polynomial_info": "Racines",
-    "linear": "Système linéaire",
-    "linear_info": "2 ou 3 inconnues",
-    "equation": "Équation",
-    "equation_info": "f(x) = g(x)",
-    "degree": "Degré",
-    "degrees": [
-      "Degré 2",
-      "Degré 3",
-      "Degré 4",
-      "Degré 5"
-    ],
-    "unknowns": "Inconnues",
-    "sizes": [
-      "2 inconnues",
-      "3 inconnues"
-    ],
     "solve": "Résoudre",
     "solutions": "Solutions",
     "discriminant": "Discriminant",
@@ -659,24 +642,30 @@
       "quintuple"
     ],
     "interval": "Intervalle de recherche",
-    "leading_zero": "Le coefficient dominant est nul.",
     "invalid": "Valeur invalide :",
     "no_solution": "Aucune solution.",
     "infinite": "Une infinité de solutions.",
     "no_root": "Aucune solution dans cet intervalle.",
     "always": "Tout x de cet intervalle est solution.",
     "more": "Seules les 100 premières solutions sont affichées.",
-    "bad_interval": "x min doit être inférieur à x max.",
-    "empty": "Saisissez une équation en x.",
+    "bad_interval": "min doit être inférieur à max.",
+    "empty": "Saisissez au moins une équation.",
     "syntax": "Erreur de syntaxe.",
     "unknown": "Nom inconnu :",
     "too_complex": "L'expression est trop complexe.",
     "equals": "Un seul = est permis.",
-    "equals_key": "SHIFT π donne =",
     "stored": "Enregistré dans Ans",
     "copied": "Copié",
     "hint_back": "Retour",
-    "hint_ans": "Dans Ans"
+    "hint_ans": "Dans Ans",
+    "add": "Ajouter une équation",
+    "templates": "Modèles",
+    "all": "Toutes",
+    "used": "(valeur stockée)",
+    "too_many": "6 inconnues au maximum.",
+    "underdetermined": "Résolution impossible : un système non linéaire doit avoir au plus 3 inconnues et au moins autant d'équations.",
+    "searched": "Inconnues cherchées dans l'intervalle. D'autres solutions peuvent exister.",
+    "none_inside": "Aucune solution trouvée avec les inconnues dans l'intervalle."
   },
   "probability": {
     "continuous": "Continues",
@@ -707,18 +696,7 @@
     "integer": "{} doit être un entier ≥ 0",
     "probability": "{} doit être entre 0 et 1",
     "order": "a doit être inférieur à b",
-    "calculate": "Calculer",
-    "kinds": [
-      "P(X ≤ a)",
-      "P(a ≤ X ≤ b)",
-      "P(X ≥ a)",
-      "Inverse : P(X ≤ a) = p"
-    ],
-    "to_ans": "OK : stocker dans Ans",
-    "stored": "Stocké dans Ans",
-    "change": "Changer",
-    "back": "Retour",
-    "type": "Type"
+    "impossible": "Aucune borne ne donne cette probabilité"
   },
   "python": {
     "toolbox": "Boîte à outils",
@@ -757,7 +735,7 @@
     "no_memory": "Pas assez de mémoire pour lancer Python"
   },
   "browser": {
-    "quality": "Qualité d'image",
+    "quality": "Qualité",
     "quality_fast": "Rapide (JPEG 60)",
     "quality_balanced": "Équilibré (JPEG 85)",
     "quality_sharp": "Net (JPEG 100)",

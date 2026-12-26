@@ -7,6 +7,7 @@
 //! that needs itself, and anything nested deeper than `MAX_DEPTH`.
 
 use alloc::{rc::Rc, string::String, vec::Vec};
+use graphite_ui::shared::expand;
 use librecalc_numeric::{Angle, Error, Expr, Names, parse, value_of};
 
 pub const NAMES: [&str; 3] = ["u", "v", "w"];
@@ -106,7 +107,7 @@ impl Sequences {
             let errors = &mut self.errors[index];
             *errors = Default::default();
             self.cache[index].clear();
-            let expr = parse(&definition.expr, &names, angle);
+            let expr = parse(&expand(&definition.expr), &names, angle);
             self.circular[index] = definition.kind == Kind::Explicit
                 && expr.as_ref().is_ok_and(|expr| expr.calls(index));
             self.defined[index] = expr.is_ok() && !self.circular[index];
@@ -119,7 +120,7 @@ impl Sequences {
                 continue;
             }
             for term in 0..definition.kind.order() {
-                match parse(&definition.initial[term], &constants, angle) {
+                match parse(&expand(&definition.initial[term]), &constants, angle) {
                     Ok(expr) => self.initial[index][term] = expr.eval(&[]),
                     Err(error) => {
                         errors[1 + term] = Some(error);

@@ -35,6 +35,7 @@
     "cancel": "Cancel"
   },
   "calculation": {
+    "nothing_stored": "Nothing is stored yet. SHIFT ^ types →: use 5→A to store a value, or 2x→f(x) for a function.",
     "toolbox": "Toolbox",
     "variables": "Stored variables",
     "toolbox_categories": [
@@ -47,70 +48,70 @@
     ],
     "toolbox_items": [
       [
-        "Derivative d/dx(f, x)",
-        "Derivative at a point f'(a)",
-        "Integral ∫(f, x, a, b)",
-        "Sum ∑(f, n, a, b)",
-        "Product ∏(f, n, a, b)",
-        "nth derivative derivn(f, x, n)",
-        "Tangent at a: tangent(f, x, a)",
-        "Limit lim(f, x, a)",
-        "Limit at infinity lim(f, x, inf)"
+        "Derivative at a point",
+        "Integral",
+        "Sum",
+        "Product",
+        "nth derivative",
+        "Tangent at a",
+        "Limit",
+        "Limit at infinity"
       ],
       [
-        "Modulus |z|: abs(z)",
-        "Argument arg(z)",
-        "Real part Re(z)",
-        "Imaginary part Im(z)",
-        "Conjugate conj(z)",
-        "Polar form polar(z)",
-        "Cartesian form rect(z)"
+        "Modulus",
+        "Argument",
+        "Real part",
+        "Imaginary part",
+        "Conjugate",
+        "Polar form",
+        "Cartesian form"
       ],
       [
-        "GCD(a, b)",
-        "LCM(a, b)",
-        "Combinations nCr(n, k)",
-        "Permutations nPr(n, k)",
-        "Factorial n!",
-        "Round down floor(x)",
-        "Round up ceil(x)"
+        "GCD",
+        "LCM",
+        "Combinations",
+        "Permutations",
+        "Factorial",
+        "Round down",
+        "Round up"
       ],
       [
-        "Base-b logarithm: logb(b, x)",
-        "nth root: root(n, x)",
-        "Hyperbolic sine sinh(x)",
-        "Hyperbolic cosine cosh(x)",
-        "Hyperbolic tangent tanh(x)",
-        "Absolute value abs(x)"
+        "Logarithm, base b",
+        "nth root",
+        "Hyperbolic sine",
+        "Hyperbolic cosine",
+        "Hyperbolic tangent",
+        "Absolute value"
       ],
       [
-        "Simplify simplify(expr)",
-        "Expand expand(expr)",
-        "Factor factor(expr)",
-        "Solve solve(eq, x)",
-        "Antiderivative int(f, x)",
-        "Taylor taylor(f, x, n)",
-        "System solve(eq1, eq2, x, y)",
-        "Common denominator rationalize()",
-        "Numerator numerator(f)",
-        "Denominator denominator(f)",
-        "Numeric roots nroots(p, x)",
-        "Substitute subst(f, x, a)",
-        "Decimal value float(expr)"
+        "Simplify",
+        "Expand",
+        "Factor",
+        "Solve",
+        "Derivative",
+        "Antiderivative",
+        "Taylor",
+        "System",
+        "Common denominator",
+        "Numerator",
+        "Denominator",
+        "Numeric roots",
+        "Substitute",
+        "Decimal value"
       ],
       [
-        "2x2 matrix [[a,b],[c,d]]",
+        "2x2 matrix",
         "3x3 matrix",
-        "Vector [a,b,c]",
-        "Determinant det(M)",
-        "Inverse inv(M)",
-        "Transpose transpose(M)",
-        "Matrix product dot(A, B)",
-        "Cross product cross(u, v)",
-        "Trace trace(M)",
-        "Adjugate adj(M)",
-        "Identity matrix unit(n)",
-        "Eigenvalues eigenval(M)"
+        "Vector",
+        "Determinant",
+        "Inverse",
+        "Transpose",
+        "Matrix product",
+        "Cross product",
+        "Trace",
+        "Adjugate",
+        "Identity matrix",
+        "Eigenvalues"
       ]
     ],
     "errors": [
@@ -442,6 +443,8 @@
     ]
   },
   "grapher": {
+    "new": "New",
+    "revolution": "Solid of revolution rev(f, x, a, b)",
     "results": "Results",
     "searching": "Searching...",
     "tools": "Tools",
@@ -457,7 +460,6 @@
     "quit": "Quit",
     "options": "Options",
     "next": "Next",
-    "empty": "Empty",
     "hidden": "Hidden",
     "syntax": "Syntax error",
     "unknown": "Unknown name: {name}",
@@ -532,7 +534,6 @@
     "open": "Open",
     "quit": "Quit",
     "tabs": "Tabs",
-    "insert": "Insert",
     "change": "Change",
     "scroll": "Scroll",
     "zoom": "Zoom",
@@ -627,24 +628,6 @@
     "hint_graph": "Graph"
   },
   "solver": {
-    "polynomial": "Polynomial",
-    "polynomial_info": "Roots",
-    "linear": "Linear system",
-    "linear_info": "2 or 3 unknowns",
-    "equation": "Equation",
-    "equation_info": "f(x) = g(x)",
-    "degree": "Degree",
-    "degrees": [
-      "Degree 2",
-      "Degree 3",
-      "Degree 4",
-      "Degree 5"
-    ],
-    "unknowns": "Unknowns",
-    "sizes": [
-      "2 unknowns",
-      "3 unknowns"
-    ],
     "solve": "Solve",
     "solutions": "Solutions",
     "discriminant": "Discriminant",
@@ -659,24 +642,30 @@
       "quintuple"
     ],
     "interval": "Search interval",
-    "leading_zero": "The leading coefficient is 0.",
     "invalid": "Invalid value:",
     "no_solution": "No solution.",
     "infinite": "Infinitely many solutions.",
     "no_root": "No solution in this interval.",
     "always": "Every x in this interval is a solution.",
     "more": "Only the first 100 solutions are shown.",
-    "bad_interval": "x min must be less than x max.",
-    "empty": "Type an equation in x.",
+    "bad_interval": "min must be less than max.",
+    "empty": "Type at least one equation.",
     "syntax": "Syntax error.",
     "unknown": "Unknown name:",
     "too_complex": "The expression is too complex.",
     "equals": "Use = only once.",
-    "equals_key": "SHIFT π types =",
     "stored": "Stored in Ans",
     "copied": "Copied",
     "hint_back": "Back",
-    "hint_ans": "Store in Ans"
+    "hint_ans": "Store in Ans",
+    "add": "Add an equation",
+    "templates": "Templates",
+    "all": "All solutions",
+    "used": "(stored value)",
+    "too_many": "At most 6 unknowns.",
+    "underdetermined": "Can't solve this: non-linear systems need up to 3 unknowns and at least as many equations.",
+    "searched": "Unknowns searched in the interval. More solutions may exist.",
+    "none_inside": "No solution found with the unknowns in the interval."
   },
   "probability": {
     "continuous": "Continuous",
@@ -707,18 +696,7 @@
     "integer": "{} must be a whole number ≥ 0",
     "probability": "{} must be between 0 and 1",
     "order": "a must be less than b",
-    "calculate": "Calculate",
-    "kinds": [
-      "P(X ≤ a)",
-      "P(a ≤ X ≤ b)",
-      "P(X ≥ a)",
-      "Inverse: P(X ≤ a) = p"
-    ],
-    "to_ans": "OK: store in Ans",
-    "stored": "Stored in Ans",
-    "change": "Change",
-    "back": "Back",
-    "type": "Type"
+    "impossible": "No bound gives this probability"
   },
   "python": {
     "toolbox": "Toolbox",

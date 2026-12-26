@@ -528,6 +528,7 @@ dependencies = [
  "fontdue",
  "librecalc-abi",
  "librecalc-i18n",
+ "librecalc-numeric",
  "librecalc-shared",
  "n0120-hardware",
 ]
