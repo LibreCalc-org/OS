@@ -158,7 +158,7 @@ fn frame(ui: &mut Ui, app: &mut App) {
 
     let now = librecalc_abi::uptime().unwrap_or(0);
     if changed {
-        app.changed_at.get_or_insert(now);
+        app.changed_at = Some(now);
     }
     if let Some(at) = app.changed_at {
         let due = at + SAVE_DELAY;
@@ -194,6 +194,7 @@ fn problem_text(problem: &Problem) -> String {
         Problem::Unknown(name) => s.t("grapher.unknown").replace("{name}", name),
         Problem::TooComplex => s.t("grapher.too_complex").into(),
         Problem::Circular => s.t("grapher.circular").into(),
+        Problem::Undefined(index) => s.t("grapher.undefined").replace("{name}", NAMES[*index]),
     }
 }
 
@@ -247,16 +248,22 @@ fn row_menu(ui: &mut Ui, app: &mut App, changed: &mut bool) {
     } else {
         "grapher.show"
     });
+    let item = &app.functions.items[index];
+    let shown = item.problem.is_none() && !item.text.is_empty();
     let items = [s.t("grapher.see_graph"), toggle, s.t("grapher.clear")];
+    let items = &items[usize::from(!shown)..];
     let title = format!("{}(x)", NAMES[index]);
-    let Some(picked) = picker(ui, &title, &items, 1) else {
+    let Some(picked) = picker(ui, &title, items, 1) else {
         return;
     };
     app.row_menu = None;
-    match picked {
+    match picked.map(|picked| picked + usize::from(!shown)) {
         Some(1) => app.functions.toggle(index),
         Some(2) => app.functions.set_text(index, String::new()),
         Some(_) => {
+            if !app.functions.items[index].visible {
+                app.functions.toggle(index);
+            }
             app.save();
             app.tabs.selected = GRAPH;
             app.graph.select(index);

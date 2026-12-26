@@ -70,6 +70,8 @@ pub struct Graph {
     typed: String,
     menu: Menu,
     fields: [String; 4],
+    edited: [bool; 4],
+    refused: bool,
     samples: Samples,
 }
 
@@ -96,6 +98,8 @@ impl Graph {
             typed: String::new(),
             menu: Menu::None,
             fields: Default::default(),
+            edited: [false; 4],
+            refused: false,
             samples: Samples {
                 window: Window::default(),
                 revision: u32::MAX,
@@ -165,7 +169,14 @@ impl Graph {
                 (self.bound, self.outcome) = (None, None);
                 self.typed.clear();
             } else if ui.take(Key::OK) || ui.take(Key::EXE) {
-                let x = number(&self.typed).unwrap_or(self.cursor);
+                let x = if self.typed.is_empty() {
+                    self.cursor
+                } else {
+                    let Some(x) = number(&self.typed) else {
+                        return false;
+                    };
+                    x
+                };
                 self.typed.clear();
                 self.move_to(functions, x);
                 match lower {
@@ -305,17 +316,22 @@ impl Graph {
         let mut f = |x: f64| functions.eval(selected, x);
         let samples = WIDTH as usize;
         let found: Vec<(f64, f64)> = match kind {
-            Kind::Root => solve::roots(&mut f, x_min, x_max, samples, 64)
+            Kind::Root => solve::roots(&mut f, x_min, x_max, samples, samples)
                 .into_iter()
                 .map(|x| (x, 0.0))
                 .collect(),
-            Kind::Minimum | Kind::Maximum => {
-                solve::extrema(&mut f, x_min, x_max, samples, kind == Kind::Maximum, 64)
-            }
+            Kind::Minimum | Kind::Maximum => solve::extrema(
+                &mut f,
+                x_min,
+                x_max,
+                samples,
+                kind == Kind::Maximum,
+                samples,
+            ),
             Kind::Intersection => {
                 let mut difference =
                     |x: f64| functions.eval(selected, x) - functions.eval(other, x);
-                solve::roots(&mut difference, x_min, x_max, samples, 64)
+                solve::roots(&mut difference, x_min, x_max, samples, samples)
                     .into_iter()
                     .map(|x| (x, functions.eval(selected, x)))
                     .collect()
@@ -360,6 +376,7 @@ impl Graph {
             y_max,
         } = self.window;
         self.fields = [x_min, x_max, y_min, y_max].map(|value| show(value, DIGITS));
+        (self.edited, self.refused) = ([false; 4], false);
         self.menu = Menu::Window;
     }
 
@@ -483,7 +500,14 @@ impl Graph {
             [
                 (format!("∫ {name}"), color),
                 (label.into(), secondary),
-                (format!("x={value}"), text_color),
+                (
+                    format!("x={value}"),
+                    if self.typed.is_empty() || number(&self.typed).is_some() {
+                        text_color
+                    } else {
+                        RED_500
+                    },
+                ),
             ]
             .into()
         } else {
@@ -626,6 +650,7 @@ impl Graph {
     fn pick(&mut self, functions: &Functions, item: usize) {
         self.outcome = None;
         self.analysis = None;
+        self.trace |= item < 6;
         match item {
             0 => self.calculate(Kind::Root, 0, 0),
             1 => self.calculate(Kind::Minimum, 0, 0),
@@ -665,8 +690,8 @@ impl Graph {
             s.t("grapher.standard"),
             s.t("grapher.trig"),
         ];
-        let (mut preset, mut edited, mut close) = (None, None, false);
-        let fields = &self.fields;
+        let (mut preset, mut edited, mut back, mut confirm) = (None, None, false, false);
+        let (fields, refused) = (&self.fields, self.refused);
         ui.overlay(Align::End)
             .background(surface)
             .radius(16)
@@ -688,21 +713,40 @@ impl Graph {
                             .on_change(|text| edited = Some((index, text)));
                     }
                 });
-                close = ui.take(Key::Back)
-                    || ui.take(Key::Var)
-                    || ui.take(Key::OK)
-                    || ui.take(Key::EXE);
+                if refused {
+                    ui.text(s.t("grapher.window_refused"))
+                        .font(Font::Small)
+                        .color(RED_500);
+                }
+                back = ui.take(Key::Back);
+                confirm = ui.take(Key::Var) || ui.take(Key::OK) || ui.take(Key::EXE);
             });
         ui.theme.surface = surface;
         if let Some((index, text)) = edited {
             self.fields[index] = text;
-            if let [Some(x_min), Some(x_max), Some(y_min), Some(y_max)] =
-                self.fields.each_ref().map(|text| number(text))
-            {
-                let window = Window::new(x_min, x_max, y_min, y_max);
-                if window.is_valid() {
-                    self.window = window;
+            (self.edited[index], self.refused) = (true, false);
+        }
+        if preset.is_none() && (back || confirm) {
+            // The fields round the limits: those that weren't changed stay as they are.
+            let Window {
+                x_min,
+                x_max,
+                y_min,
+                y_max,
+            } = self.window;
+            let mut limits = [x_min, x_max, y_min, y_max];
+            for (index, limit) in limits.iter_mut().enumerate() {
+                if self.edited[index] {
+                    *limit = number(&self.fields[index]).unwrap_or(f64::NAN);
                 }
+            }
+            let [x_min, x_max, y_min, y_max] = limits;
+            let window = Window::new(x_min, x_max, y_min, y_max);
+            if window.is_valid() {
+                self.window = window;
+            } else if confirm {
+                self.refused = true;
+                return;
             }
         }
         if let Some(preset) = preset {
@@ -719,7 +763,7 @@ impl Graph {
                 }
             }
         }
-        if close || preset.is_some() {
+        if back || confirm || preset.is_some() {
             self.menu = Menu::None;
             self.enter(functions);
         }

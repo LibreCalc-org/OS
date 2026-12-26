@@ -14,6 +14,7 @@ pub enum Problem {
     Unknown(String),
     TooComplex,
     Circular,
+    Undefined(usize),
 }
 
 #[derive(Default)]
@@ -120,6 +121,15 @@ impl Functions {
         for index in circular {
             self.items[index].expr = None;
             self.items[index].problem = Some(Problem::Circular);
+        }
+        while let Some((index, missing)) = (0..NAMES.len()).find_map(|index| {
+            let expr = self.items[index].expr.as_ref()?;
+            let missing =
+                (0..NAMES.len()).find(|&at| expr.calls(at) && self.items[at].expr.is_none())?;
+            Some((index, missing))
+        }) {
+            self.items[index].expr = None;
+            self.items[index].problem = Some(Problem::Undefined(missing));
         }
         self.revision = self.revision.wrapping_add(1);
     }
