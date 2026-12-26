@@ -108,7 +108,9 @@ pub fn init() {
         (*FPU::PTR).fpccr.modify(|value| value & !(1 << 30));
         // SysTick, ten times a second on the CPU clock / 8, at SVCall's priority: see `tick_entry`.
         (*SCB::PTR).shpr[11].write(0xF0);
-        (*SYST::PTR).rvr.write(n0120_hardware::FAST_CPU_MHZ * 1_000_000 / 8 / 10);
+        (*SYST::PTR)
+            .rvr
+            .write(n0120_hardware::FAST_CPU_MHZ * 1_000_000 / 8 / 10);
         (*SYST::PTR).cvr.write(0);
         (*SYST::PTR).csr.write(0b011);
         // MON_EN: without a debugger, BKPT goes to DebugMonitor (an app fault), not HardFault.
@@ -119,6 +121,7 @@ pub fn app_at(address: u32) -> Option<App> {
     native_at(address)
         .map(App::Native)
         .or_else(|| crate::external_apps::find(address).map(App::External))
+        .filter(|&app| crate::exam::allows(app))
 }
 
 fn native_at(address: u32) -> Option<&'static AppHeader> {
@@ -144,10 +147,12 @@ pub fn apps(headers: &mut [u32]) -> u32 {
         let Some(app) = native_at(address) else {
             break;
         };
-        if let Some(header) = headers.get_mut(count) {
-            *header = app.address();
+        if crate::exam::allows(App::Native(app)) {
+            if let Some(header) = headers.get_mut(count) {
+                *header = app.address();
+            }
+            count += 1;
         }
-        count += 1;
         address = (address + app.size).next_multiple_of(APP_ALIGN);
     }
     count as u32
@@ -236,6 +241,26 @@ pub fn exit(owner: u32, result: Result<u32, Error>) -> usize {
 
         let process = processes[id as usize - 1].as_mut().unwrap();
         restore(process, id, result)
+    })
+}
+
+pub fn save_all() {
+    for id in 1..=MAX_PROCESSES as u32 {
+        let _ = save_files(id, true);
+    }
+}
+
+pub fn restart() -> usize {
+    cortex_m::interrupt::free(|cs| {
+        let processes = &mut *PROCESSES.borrow(cs).borrow_mut();
+        for (id, entry) in (1..).zip(processes.iter_mut()) {
+            if entry.take().is_some() {
+                crate::usb::release(id);
+                memory::free_by_owner(id);
+            }
+        }
+        let boot = app_at(&raw const __boot_app as u32).expect("invalid boot app");
+        create(processes, boot, None).expect("app RAM unavailable")
     })
 }
 
@@ -410,6 +435,9 @@ extern "C" fn tick() -> usize {
     // An app that doesn't wait for keys never gets to the check there.
     crate::power::check_battery();
     crate::power::close_in_time(current().map_or(0, |(id, _)| id));
+    if crate::exam::leave() {
+        return restart();
+    }
     match crate::keyboard::force_close_pressed() {
         true => current().map_or(0, |(id, _)| exit(id, Err(Error::EINTR))),
         false => 0,

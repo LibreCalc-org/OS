@@ -124,6 +124,13 @@ fn angle() -> AngleMode {
 /// notation to `out`.
 pub fn eval(input: &str, out: &mut [u8]) -> Result<usize, MathErr> {
     INTERRUPTED.store(false, Ordering::Relaxed);
+    #[cfg(target_os = "none")]
+    let result = if librecalc_abi::exam_mode().is_ok_and(|exam| exam != 0) {
+        evaluate_in_exam(input)
+    } else {
+        evaluate(input, angle())
+    };
+    #[cfg(not(target_os = "none"))]
     let result = evaluate(input, angle());
     if INTERRUPTED.swap(false, Ordering::Relaxed) {
         return Err(MathErr::Interrupted);
@@ -135,6 +142,20 @@ pub fn eval(input: &str, out: &mut [u8]) -> Result<usize, MathErr> {
     }
     out[..bytes.len()].copy_from_slice(bytes);
     Ok(bytes.len())
+}
+
+#[cfg(target_os = "none")]
+fn evaluate_in_exam(input: &str) -> Result<String, MathErr> {
+    let assigned = |name: &str| run(name).is_ok_and(|value| value != name);
+    let result = match syntax::numeric_only(input, &assigned) {
+        Some(true) => evaluate(&alloc::format!("float({input})"), angle())?,
+        Some(false) => evaluate(input, angle())?,
+        None => return Err(MathErr::ExamMode),
+    };
+    if syntax::has_variables(&result) {
+        return Err(MathErr::ExamMode);
+    }
+    Ok(result)
 }
 
 fn evaluate(input: &str, angle: AngleMode) -> Result<String, MathErr> {

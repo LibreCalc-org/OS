@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Turns the calculator off before its battery runs flat: below about 3.5 V the voltage
 //! collapses, and a brown-out in the middle of a flash write could corrupt saved data.
-use core::{cell::Cell, fmt::Write, sync::atomic::{AtomicU8, Ordering}};
+use core::{
+    cell::Cell,
+    fmt::Write,
+    sync::atomic::{AtomicU8, Ordering},
+};
 use cortex_m::interrupt::Mutex;
 use embedded_graphics::{
     pixelcolor::Rgb565,
@@ -45,7 +49,10 @@ static LAST_PLUGGED: AtomicU8 = AtomicU8::new(2);
 pub fn next_check() -> u64 {
     let normal = cortex_m::interrupt::free(|cs| CHECK.borrow(cs).get().0);
     let animated = cortex_m::interrupt::free(|cs| {
-        ANIMATION.borrow(cs).get().map_or(u64::MAX, |animation| animation.next)
+        ANIMATION
+            .borrow(cs)
+            .get()
+            .map_or(u64::MAX, |animation| animation.next)
     });
     let now = micros();
     let data = cortex_m::interrupt::free(|cs| {
@@ -55,7 +62,10 @@ pub fn next_check() -> u64 {
             .map_or(u64::MAX, |last| last.saturating_add(DATA_LED_HOLD))
     });
     let data = if now < data { data } else { u64::MAX };
-    normal.min(animated).min(data)
+    normal
+        .min(animated)
+        .min(data)
+        .min(crate::exam::next_blink(now))
 }
 
 pub fn led_animation_active() -> bool {
@@ -125,7 +135,9 @@ fn stop_animation() {
 
 pub fn charging_led_enabled() -> bool {
     match crate::storage::get(librecalc_abi::setting::CHARGING_LED) {
-        Ok(value) => value.try_into().map_or(true, |bytes: [u8; 4]| u32::from_le_bytes(bytes) != 0),
+        Ok(value) => value
+            .try_into()
+            .map_or(true, |bytes: [u8; 4]| u32::from_le_bytes(bytes) != 0),
         Err(_) => true,
     }
 }
@@ -177,6 +189,7 @@ pub fn suspend_led() {
 
 pub fn check_battery() {
     let now = micros();
+    crate::exam::update(now);
     let plugged = n0120_hardware::usb_powered();
     let charging = n0120_hardware::battery_is_charging();
     let led_on = charging_led_enabled();

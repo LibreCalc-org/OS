@@ -41,6 +41,9 @@ pub fn slot_b_firmware() -> Option<(&'static str, [u8; 8])> {
 }
 
 pub fn list(headers: &mut [u32]) -> u32 {
+    if crate::exam::active() {
+        return 0;
+    }
     let mut count = 0;
     for app in regions().into_iter().flat_map(apps) {
         if let Some(header) = headers.get_mut(count) {

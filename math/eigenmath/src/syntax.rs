@@ -235,6 +235,58 @@ fn first_name(text: &str) -> (&str, bool) {
     (&text[..constant.map_or(1, str::len)], false)
 }
 
+#[cfg(any(target_os = "none", test))]
+pub fn numeric_only(input: &str, assigned: &dyn Fn(&str) -> bool) -> Option<bool> {
+    let mut calculus = false;
+    is_numeric(input, assigned, &mut Vec::new(), &mut calculus).then_some(calculus)
+}
+
+#[cfg(any(target_os = "none", test))]
+fn is_numeric<'a>(
+    input: &'a str,
+    assigned: &dyn Fn(&str) -> bool,
+    bound: &mut Vec<&'a str>,
+    calculus: &mut bool,
+) -> bool {
+    let mut check = |rest: &mut &'a str| {
+        let c = rest.chars().next()?;
+        if !c.is_ascii_alphanumeric() && c != '.' {
+            *rest = &rest[c.len_utf8()..];
+            return Some(());
+        }
+        if !c.is_ascii_alphabetic() {
+            *rest = &rest[operand_length(rest).ok()?..];
+            return Some(());
+        }
+        let (name, called) = first_name(rest);
+        *rest = &rest[name.len()..];
+        if !called {
+            let known = matches!(name, "e" | "i" | "pi" | "PI" | "ans" | "Ans");
+            return (known || bound.contains(&name) || assigned(name)).then_some(());
+        }
+        let (mut args, after) = split_call(rest).ok()?;
+        *rest = after;
+        let integral = matches!((name, args.len()), ("deriv", 3) | ("int" | "integral", 4));
+        *calculus |= integral;
+        if integral || matches!((name, args.len()), ("sum" | "prod" | "product", 4)) {
+            bound.push(Some(args.remove(1).trim()).filter(|name| is_variable(name))?);
+            let inside = is_numeric(args.remove(0), assigned, bound, calculus);
+            bound.pop();
+            inside.then_some(())?;
+        }
+        args.iter()
+            .all(|arg| is_numeric(arg, assigned, bound, calculus))
+            .then_some(())
+    };
+    let mut rest = input;
+    while !rest.is_empty() {
+        if check(&mut rest).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
 fn operand_length(text: &str) -> Result<usize, MathErr> {
     let c = text.chars().next().ok_or(MathErr::Syntax)?;
     Ok(match c {
@@ -1165,6 +1217,68 @@ mod tests {
             from_eigenmath("arcsinunit(1/3) + xunit"),
             "asin(1/3) + xunit"
         );
+    }
+
+    #[test]
+    fn numeric_only_refuses_symbolic_algebra() {
+        for input in [
+            "2+3",
+            "√(8)/3",
+            "2E3+π",
+            "sin(e)",
+            "A^2+Ans",
+            "sum(n^2,n,1,5)",
+            "factor(60)",
+            "[[1,2],[3,4]]",
+            "3.5e",
+            "5*sum(k*A,k,1,3)",
+        ] {
+            assert_eq!(
+                numeric_only(input, &|name| name == "A"),
+                Some(false),
+                "{input}"
+            );
+        }
+        for input in [
+            "int(x^2,x,0,2)",
+            "deriv(x^3,x,A)",
+            "1+int(int(x*y,y,0,x),x,0,1)",
+            "2*deriv(e^x,x,0)",
+        ] {
+            assert_eq!(
+                numeric_only(input, &|name| name == "A"),
+                Some(true),
+                "{input}"
+            );
+        }
+        for input in [
+            "x",
+            "x-x",
+            "B",
+            "2x",
+            "sinx",
+            "int(x^2,x)",
+            "deriv(x^2,x)",
+            "int(t^2,t,0,x)",
+            "int(x^2,x,0,x)",
+            "deriv(x^2,x,x)",
+            "derivn(x^4,x,2)",
+            "solve(x^2=2,x)",
+            "simplify((x+1)^2)",
+            "expand((x+1)^2)",
+            "factor(x^2-1)",
+            "taylor(sin(x),x,3)",
+            "tangent(x^2,x,1)",
+            "lim(sin(x)/x,x,0)",
+            "subst(x^2,x,3)",
+            "int(x*y,x,0,1)",
+            "√x",
+            "sum(x,n,1,5)",
+            "sin(",
+            "int(x,x,0,1)+x",
+        ] {
+            assert_eq!(numeric_only(input, &|name| name == "A"), None, "{input}");
+        }
     }
 
     #[test]

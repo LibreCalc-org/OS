@@ -12,7 +12,7 @@ macro_rules! syscall_definitions {
                 copy(env!("CARGO_PKG_VERSION"), buffer)
             }
             0x01 => fn abi_version(buffer: &mut [u8]) -> &str {
-                copy("2.4.0", buffer)
+                copy("2.5.0", buffer)
             }
             0x02 => fn reset() -> () {
                 let _ = crate::process::save_files(owner, false);
@@ -168,6 +168,9 @@ macro_rules! syscall_definitions {
                 Ok(n0120_hardware::get_time())
             }
             0x64 => fn set_time(hours: u32, minutes: u32, seconds: u32) -> () {
+                if crate::exam::active() {
+                    return Err(Error::EACCES);
+                }
                 let h = hours.min(23);
                 let m = minutes.min(59);
                 let s = seconds.min(59);
@@ -220,6 +223,14 @@ macro_rules! syscall_definitions {
             /// Replaces the clipboard's text. `EMSGSIZE` above `CLIPBOARD_SIZE` bytes.
             0x91 => fn clipboard_write(data: &[u8]) -> () {
                 crate::clipboard::write(data)
+            }
+            0xA0 => fn exam_mode() -> u64 {
+                Ok(crate::exam::status())
+            }
+            0xA1 => fn exam_start() -> () {
+                crate::exam::start()?;
+                *next = Some(crate::process::restart());
+                Ok(())
             }
         }
     };

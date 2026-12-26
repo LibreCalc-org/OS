@@ -16,6 +16,7 @@ use n0120_hardware::{
 };
 mod clipboard;
 mod epsilon_storage;
+mod exam;
 mod external_apps;
 mod flash;
 mod keyboard;
@@ -76,6 +77,7 @@ fn main() -> ! {
     );
     let _ = initialize_battery();
     initialize_rtc(librecalc_abi::setting(librecalc_abi::setting::TIME).unwrap_or(0));
+    exam::init();
     process::init();
     usb::init();
 

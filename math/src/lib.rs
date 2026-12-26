@@ -22,4 +22,5 @@ pub enum MathErr {
     Overflow = 7,
     InvalidArgCount = 8,
     Interrupted = 9,
+    ExamMode = 10,
 }

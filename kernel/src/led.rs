@@ -16,6 +16,9 @@ const BLUE: u16 = 0x239F;
 
 /// Lights the LED in an RGB565 color; 0 turns it off.
 pub fn set(color: u16) {
+    if crate::exam::active() {
+        return;
+    }
     APP.store(color, Ordering::Relaxed);
     BATTERY.store(0, Ordering::Relaxed);
     show(color);
@@ -31,10 +34,10 @@ pub fn resume() {
 }
 
 fn app_owned() -> bool {
-    APP.load(Ordering::Relaxed) != 0
+    APP.load(Ordering::Relaxed) != 0 || crate::exam::active()
 }
 
-fn show(color: u16) {
+pub fn show(color: u16) {
     cortex_m::interrupt::free(|cs| {
         let mut led = LED.borrow(cs).borrow_mut();
         if color != 0 || led.is_some() {

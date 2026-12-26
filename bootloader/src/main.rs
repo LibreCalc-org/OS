@@ -141,6 +141,10 @@ fn main() -> ! {
         let _ = boot::boot_slot(boot::SLOT_STARTS[slot]);
     }
 
+    if boot::librecalc_exam_mode() {
+        let _ = boot::boot_slot(boot::SLOT_STARTS[0]);
+    }
+
     let mut style = MonoTextStyle::new(&FONT_9X18, Rgb565::WHITE);
     style.background_color = Some(Rgb565::BLACK);
     let slots = [boot::get_slot(0), boot::get_slot(1)];

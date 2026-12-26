@@ -24,14 +24,55 @@ struct Store {
 
 static STORE: Mutex<Cell<Option<Store>>> = Mutex::new(Cell::new(None));
 
+const SESSION: u8 = 1;
+const HIDDEN: core::ops::RangeInclusive<u8> = SESSION..=n0120_hardware::EXAM_KEY[0];
+
+fn stored<'a>(key: &'a [u8], buffer: &'a mut [u8; MAX_KEY + 1]) -> Result<&'a [u8], Error> {
+    if key.len() > MAX_KEY || key.first().is_none_or(|first| HIDDEN.contains(first)) {
+        return Err(Error::EINVAL);
+    }
+    if !crate::exam::active() || key.starts_with(b"settings/") {
+        return Ok(key);
+    }
+    buffer[0] = SESSION;
+    buffer[1..=key.len()].copy_from_slice(key);
+    Ok(&buffer[..=key.len()])
+}
+
 pub fn get(key: &[u8]) -> Result<&'static [u8], Error> {
-    with(|store| Ok(parts(store.records[find(store, key).ok_or(Error::ENOENT)?]).1))
+    let value = raw_get(stored(key, &mut [0; _]).map_err(|_| Error::ENOENT)?)?;
+    let setting = key.starts_with(b"settings/");
+    if crate::exam::active() && setting && value.len() != 4 {
+        return Err(Error::ENOENT);
+    }
+    Ok(value)
 }
 
 pub fn set(key: &[u8], value: &[u8]) -> Result<(), Error> {
-    if !(1..=MAX_KEY).contains(&key.len()) {
-        return Err(Error::EINVAL);
+    raw_set(stored(key, &mut [0; _])?, value)
+}
+
+pub fn del(key: &[u8]) -> Result<(), Error> {
+    raw_del(stored(key, &mut [0; _]).map_err(|_| Error::ENOENT)?)
+}
+
+pub fn forget_session() -> Result<(), Error> {
+    while let Ok(key) = with(|store| {
+        let mut keys = store.records[..store.count].iter().map(|&at| parts(at).0);
+        keys.find(|key| key[0] == SESSION).ok_or(Error::ENOENT)
+    }) {
+        let mut buffer = [0; MAX_KEY + 1];
+        buffer[..key.len()].copy_from_slice(key);
+        raw_del(&buffer[..key.len()])?;
     }
+    Ok(())
+}
+
+pub fn raw_get(key: &[u8]) -> Result<&'static [u8], Error> {
+    with(|store| Ok(parts(store.records[find(store, key).ok_or(Error::ENOENT)?]).1))
+}
+
+pub fn raw_set(key: &[u8], value: &[u8]) -> Result<(), Error> {
     if value.len() > MAX_VALUE {
         return Err(Error::EMSGSIZE);
     }
@@ -67,7 +108,7 @@ pub fn set(key: &[u8], value: &[u8]) -> Result<(), Error> {
     })
 }
 
-pub fn del(key: &[u8]) -> Result<(), Error> {
+pub fn raw_del(key: &[u8]) -> Result<(), Error> {
     with(|store| {
         let slot = find(store, key).ok_or(Error::ENOENT)?;
         store.count -= 1;
@@ -87,6 +128,11 @@ pub fn del(key: &[u8]) -> Result<(), Error> {
 pub fn keys(prefix: &[u8], index: u32) -> Result<&'static [u8], Error> {
     with(|store| {
         let keys = store.records[..store.count].iter().map(|&at| parts(at).0);
+        let exam = crate::exam::active();
+        let keys = keys.filter_map(|key| match key.strip_prefix(&[SESSION]) {
+            session if exam => session,
+            _ => (!HIDDEN.contains(&key[0])).then_some(key),
+        });
         keys.filter(|key| key.starts_with(prefix))
             .nth(index as usize)
             .ok_or(Error::ENOENT)

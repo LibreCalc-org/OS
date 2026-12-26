@@ -1,5 +1,6 @@
 {
   "ui": {
+    "exam": "Examenstand {time} van: {start}",
     "crashed": "{app} is gecrasht",
     "crashed_why": "De app werkte niet meer en is gesloten.",
     "force_closed": "{app} is geforceerd gesloten",
@@ -122,7 +123,8 @@
       "Geheugen vol",
       "Overloop",
       "Ongeldige argumenten",
-      "Onderbroken"
+      "Onderbroken",
+      "Niet beschikbaar in de examenstand"
     ]
   },
   "chemistry": {
@@ -382,6 +384,10 @@
     "language": "Taal",
     "time": "Tijd",
     "charging_led": "Oplaadled",
+    "exam_mode": "Examenstand",
+    "exam_start": "Starten",
+    "exam_why": "Voldoet aan UK- en FR-regels\nSluit aan op een computer om uit te schakelen",
+    "exam_unplug": "Koppel de rekenmachine eerst los.",
     "power_off": "Uitschakelen",
     "precision_prompt": "Voer een waarde tussen 1 en 14 in:",
     "precision_invalid": "Ongeldige waarde: voer een geheel getal van 1 tot 14 in.",

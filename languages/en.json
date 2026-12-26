@@ -1,5 +1,6 @@
 {
   "ui": {
+    "exam": "Exam mode {time} from: {start}",
     "crashed": "{app} crashed",
     "crashed_why": "It stopped working and was closed.",
     "force_closed": "{app} was force closed",
@@ -122,7 +123,8 @@
       "Out of memory",
       "Overflow",
       "Invalid arguments",
-      "Interrupted"
+      "Interrupted",
+      "Not available in exam mode"
     ]
   },
   "chemistry": {
@@ -382,6 +384,10 @@
     "language": "Language",
     "time": "Time",
     "charging_led": "Charging LED",
+    "exam_mode": "Exam mode",
+    "exam_start": "Start",
+    "exam_why": "UK and FR compliant\nConnect to computer to disable",
+    "exam_unplug": "Unplug the calculator first.",
     "power_off": "Shut down",
     "precision_prompt": "Enter a value between 1 and 14:",
     "precision_invalid": "Invalid value: enter an integer from 1 to 14.",

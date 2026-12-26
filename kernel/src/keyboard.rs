@@ -8,7 +8,8 @@ use n0120_hardware::{
     micros,
 };
 
-static STATE: Mutex<Cell<(u64, bool, u8, bool, bool)>> = Mutex::new(Cell::new((0, false, 0, false, false)));
+static STATE: Mutex<Cell<(u64, bool, u8, bool, bool)>> =
+    Mutex::new(Cell::new((0, false, 0, false, false)));
 static SCREEN: Mutex<RefCell<Option<Screen>>> = Mutex::new(RefCell::new(None));
 /// (the keys, those that changed a moment ago, until when these stay as they are)
 static CONTACTS: Mutex<Cell<(u64, u64, u64)>> = Mutex::new(Cell::new((0, 0, 0)));
@@ -191,7 +192,8 @@ fn standby() -> bool {
 fn light_led() -> bool {
     loop {
         crate::power::check_battery();
-        let lit = crate::power::led_animation_active()
+        let lit = crate::exam::active()
+            || crate::power::led_animation_active()
             || crate::power::data_led_active()
             || (crate::power::charging_led_enabled()
                 && n0120_hardware::usb_powered()
@@ -199,11 +201,11 @@ fn light_led() -> bool {
         if !lit {
             return false;
         }
-        let end = micros() + 20_000;
-        while micros() < end {
-            if Key::OnOff.is_pressed(n0120_hardware::read_keyboard()) {
-                return true;
-            }
+        n0120_hardware::sleep_until(micros() + 20_000);
+        if Key::OnOff.is_pressed(n0120_hardware::read_keyboard())
+            || crate::exam::active() && crate::usb::computer()
+        {
+            return true;
         }
     }
 }

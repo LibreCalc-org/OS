@@ -1,5 +1,6 @@
 {
   "ui": {
+    "exam": "Mode examen {time} de : {start}",
     "crashed": "{app} a planté",
     "crashed_why": "Elle a cessé de fonctionner et a été fermée.",
     "force_closed": "{app} a été fermée de force",
@@ -122,7 +123,8 @@
       "Mémoire saturée",
       "Dépassement capacité",
       "Arguments invalides",
-      "Interrompu"
+      "Interrompu",
+      "Indisponible en mode examen"
     ]
   },
   "chemistry": {
@@ -382,6 +384,10 @@
     "language": "Langue",
     "time": "Heure",
     "charging_led": "LED de charge",
+    "exam_mode": "Mode examen",
+    "exam_start": "Activer",
+    "exam_why": "Conforme UK et FR\nBranchez à un ordinateur pour désactiver",
+    "exam_unplug": "Débranchez d'abord la calculatrice.",
     "power_off": "Éteindre",
     "precision_prompt": "Entrez une valeur entre 1 et 14 :",
     "precision_invalid": "Valeur invalide : choisissez un entier de 1 à 14.",

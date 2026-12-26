@@ -4,8 +4,9 @@ use core::ptr::read_volatile;
 #[cfg(target_arch = "arm")]
 use core::{arch::asm, ptr::write_volatile};
 use n0120_hardware::{
-    AXI_SRAM, DTCM, EPSILON_MAGIC, EXTERNAL_FLASH_START, FIRMWARE_HEADER_SIZE, FIRMWARE_SLOT_SIZE,
-    NWA_MAGIC, SLOT_CAPACITY, firmware_at, initialize_spi,
+    AXI_SRAM, DTCM, EPSILON_MAGIC, EXAM_KEY, EXTERNAL_FLASH_START, FIRMWARE_HEADER_SIZE,
+    FIRMWARE_SLOT_SIZE, NWA_MAGIC, SLOT_CAPACITY, STORAGE_SIZE, STORAGE_START, firmware_at,
+    initialize_spi,
 };
 #[cfg(target_arch = "arm")]
 use n0120_hardware::{
@@ -42,6 +43,34 @@ pub fn epsilon_exam_mode(slot: usize) -> bool {
         .find(|value| *value != u16::MAX)
         .unwrap_or(0);
     value & 0x8000 == 0 && (value & 1 == 1 || (1..=11).contains(&(value >> 1)))
+}
+
+pub fn librecalc_exam_mode() -> bool {
+    let Some(("LibreCalc", _)) = get_slot(0) else {
+        return false;
+    };
+    const HALF: usize = STORAGE_SIZE as usize / 2;
+    let halves = [0, HALF].map(|offset| unsafe {
+        core::slice::from_raw_parts((STORAGE_START as usize + offset) as *const u8, HALF)
+    });
+    let newest = halves
+        .into_iter()
+        .filter(|half| half.starts_with(b"LCST"))
+        .max_by_key(|half| u32::from_le_bytes([half[4], half[5], half[6], half[7]]));
+    let mut records = newest.and_then(|half| half.get(8..)).unwrap_or(&[]);
+    let mut active = false;
+    while let Some((header, rest)) = records.split_first_chunk::<8>() {
+        let key = usize::from(header[0]);
+        let value = usize::from(u16::from_le_bytes([header[2], header[3]]));
+        if *header == [0xFF; 8] || key + value > rest.len() {
+            break;
+        }
+        if &rest[..key] == EXAM_KEY {
+            active = header[1] == 0;
+        }
+        records = &rest[key + value..];
+    }
+    active
 }
 
 #[cfg(target_arch = "arm")]

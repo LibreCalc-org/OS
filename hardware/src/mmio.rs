@@ -17,6 +17,7 @@ pub const SLOT_CAPACITY: u32 = FIRMWARE_SLOT_SIZE - 64 * 1024;
 /// LibreCalc's key-value store, at the end of slot A (kernel/src/storage.rs).
 pub const STORAGE_SIZE: u32 = 256 * 1024;
 pub const STORAGE_START: u32 = EXTERNAL_FLASH_START + FIRMWARE_SLOT_SIZE - STORAGE_SIZE;
+pub const EXAM_KEY: &[u8] = b"\x02exam";
 pub const FIRMWARE_CAPACITY: u32 = STORAGE_START - EXTERNAL_FLASH_START;
 pub const SLOT_B_START: u32 = EXTERNAL_FLASH_START + FIRMWARE_SLOT_SIZE;
 /// External (NWA) apps start on 64 KiB flash sectors with this magic, in the space between the

@@ -138,11 +138,31 @@ fn main() -> u32 {
     let mut storage = storage::Storage::default();
     let mut clock = clock::Clock::default();
     let mut shown = page;
+    let mut exam = None;
 
     graphite_ui::run(|ui| {
         let s = Lang::current();
 
         if storage.dialog(ui, s, &mut page) {
+            return;
+        }
+
+        if let Some(why) = exam {
+            let offer = why == "settings.exam_why" && librecalc_abi::exam_mode() == Ok(0);
+            let buttons = [s.t("settings.cancel"), s.t("settings.exam_start")];
+            let buttons = if offer { &buttons[..] } else { &["OK"] };
+            match ui.dialog(s.t("settings.exam_mode"), s.t(why), buttons).0 {
+                Some(1) => {
+                    let result = librecalc_abi::exam_start();
+                    let plugged = result == Err(librecalc_abi::Error::EBUSY);
+                    exam = plugged.then_some("settings.exam_unplug");
+                    if !plugged {
+                        graphite_ui::shared::saved(result);
+                    }
+                }
+                Some(_) => exam = None,
+                None => {}
+            }
             return;
         }
 
@@ -212,6 +232,13 @@ fn main() -> u32 {
 
                     if ui.list_row(Icon::Cpu, s.t("settings.system"), "4").clicked {
                         page = Page::System;
+                    }
+
+                    if ui
+                        .list_row(Icon::GraduationCap, s.t("settings.exam_mode"), "")
+                        .clicked
+                    {
+                        exam = Some("settings.exam_why");
                     }
 
                     if ui
