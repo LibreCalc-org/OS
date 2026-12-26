@@ -13,8 +13,8 @@ use embedded_graphics::{
 };
 
 use crate::{
-    AXI_SRAM, Console, DTCM, Display, EXTERNAL_FLASH_END, EXTERNAL_FLASH_START, INTERNAL_FLASH_END,
-    INTERNAL_FLASH_START, Led,
+    AXI_SRAM, Backlight, Console, DTCM, Display, EXTERNAL_FLASH_END, EXTERNAL_FLASH_START,
+    INTERNAL_FLASH_END, INTERNAL_FLASH_START, Led, screen_on,
 };
 
 const BODY: Rectangle = Rectangle::new(Point::new(0, 19), Size::new(320, 221));
@@ -96,11 +96,14 @@ fn scan_stack(sp: u32) -> ([u32; TRACE_ADDRESSES], usize) {
         return (trace, len);
     }
 
-    for offset in 0..(((ram.end - sp) / 4) as usize).min(96) {
+    for offset in 0..(((ram.end - sp) / 4) as usize).min(512) {
         let value = unsafe { read_volatile((sp as *const u32).add(offset)) };
         let address = value & !1;
         if !(INTERNAL_FLASH_START + 0x400..INTERNAL_FLASH_END).contains(&address)
             && !(EXTERNAL_FLASH_START + 0x400..EXTERNAL_FLASH_END).contains(&address)
+            // The saved data at the end of a slot isn't code.
+            || (EXTERNAL_FLASH_START..EXTERNAL_FLASH_END).contains(&address)
+                && address & 0x3F_FFFF >= 0x3C_0000
         {
             continue;
         }
@@ -119,6 +122,9 @@ fn scan_stack(sp: u32) -> ([u32; TRACE_ADDRESSES], usize) {
 fn crash_display() -> Display {
     // Before the LCD: a crash before Display::new would otherwise leave only a black screen.
     Led::new().set_color(Rgb565::MAGENTA);
+    let mut backlight = screen_on(Backlight::MAX_LEVEL);
+    backlight.turn_off();
+    backlight.set_level(8);
     // Execution cannot resume, so the crash path can reuse the LCD MMIO.
     let mut display = Display;
     let _ = display.clear(Rgb565::BLACK);

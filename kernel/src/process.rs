@@ -410,6 +410,8 @@ extern "C" fn tick() -> usize {
 extern "C" fn fault() -> usize {
     let scb = unsafe { &*SCB::PTR };
     unsafe { scb.cfsr.write(scb.cfsr.read()) };
+    // An SVC whose registers didn't fit on the stack must not run for the next app.
+    unsafe { scb.shcsr.modify(|bits| bits & !(1 << 15)) };
     // DFSR, which a BKPT sets.
     unsafe { (0xE000_ED30 as *mut u32).write_volatile(u32::MAX) };
     let (id, _) = current().expect("app fault without a process");
