@@ -17,6 +17,17 @@ pub enum Problem {
     Undefined(usize),
 }
 
+impl Problem {
+    pub fn of(error: Error) -> Option<Self> {
+        match error {
+            Error::Empty => None,
+            Error::Syntax => Some(Problem::Syntax),
+            Error::Unknown(name) => Some(Problem::Unknown(name)),
+            Error::TooComplex => Some(Problem::TooComplex),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Function {
     pub text: String,
@@ -35,7 +46,7 @@ pub fn angle() -> Angle {
     Angle::from_setting(librecalc_abi::setting(librecalc_abi::setting::ANGLE_UNIT).unwrap_or(0))
 }
 
-fn shared(name: &str) -> Option<f64> {
+pub fn shared(name: &str) -> Option<f64> {
     graphite_ui::shared::variable(name).and_then(|text| librecalc_numeric::value_of(&text, angle()))
 }
 
@@ -109,10 +120,7 @@ impl Functions {
         for item in &mut self.items {
             (item.expr, item.problem) = match parse(&item.text, &names, self.angle) {
                 Ok(expr) => (Some(expr), None),
-                Err(Error::Empty) => (None, None),
-                Err(Error::Syntax) => (None, Some(Problem::Syntax)),
-                Err(Error::Unknown(name)) => (None, Some(Problem::Unknown(name))),
-                Err(Error::TooComplex) => (None, Some(Problem::TooComplex)),
+                Err(error) => (None, Problem::of(error)),
             };
         }
         let circular: Vec<usize> = (0..NAMES.len())

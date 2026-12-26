@@ -448,7 +448,8 @@
     "tabs": [
       "Functies",
       "Grafiek",
-      "Tabel"
+      "Tabel",
+      "3D"
     ],
     "tabs_hint": "Wisselen",
     "back_tabs": "Tabbladen",
@@ -494,7 +495,16 @@
     "columns": "Kolommen",
     "start": "x start",
     "step": "Stap",
-    "table_settings": "Tabelinstellingen"
+    "table_settings": "Tabelinstellingen",
+    "style": "Stijl",
+    "range": "Bereik",
+    "back_list": "Lijst",
+    "surface": "Oppervlak",
+    "solid": "Lichaam",
+    "space_help": [
+      "rev(f(x),x,a,b): draait y=f(x) om de x-as",
+      "rev(g(y),y,a,b): draait x=g(y) om de y-as"
+    ]
   },
   "sequences": {
     "list": "Rijen",

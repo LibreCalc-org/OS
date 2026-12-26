@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::space::ENTRIES;
+use crate::view::Camera;
 use alloc::{string::String, vec, vec::Vec};
 use graphite_plot::Window;
 
 const KEY: &[u8] = b"grapher/state";
 const FORMAT: u8 = 1;
+const SPACE_KEY: &[u8] = b"grapher/3d";
+const SPACE_FORMAT: u8 = 1;
 
 pub struct Saved {
     pub functions: Vec<(String, bool)>,
@@ -78,4 +82,38 @@ pub fn load() -> Option<Saved> {
         start: reader.text()?,
         step: reader.text()?,
     })
+}
+
+pub fn save_space(texts: &[String], camera: &Camera) {
+    let mut out = vec![SPACE_FORMAT, camera.style];
+    for value in [camera.yaw, camera.pitch, camera.range, camera.zoom] {
+        out.extend_from_slice(&f64::from(value).to_le_bytes());
+    }
+    for text in texts {
+        put(&mut out, text);
+    }
+    graphite_ui::shared::save(SPACE_KEY, &out);
+}
+
+pub fn load_space() -> Option<(Vec<String>, Camera)> {
+    let data = librecalc_abi::store_get(SPACE_KEY).ok()?;
+    let mut reader = Reader(data.get(1..).filter(|_| data[0] == SPACE_FORMAT)?);
+    let style = reader.bytes(1)?[0];
+    let mut number = || reader.number().map(|value| value as f32);
+    let camera = Camera {
+        style,
+        yaw: number()?,
+        pitch: number()?,
+        range: number()?,
+        zoom: number()?,
+    };
+    let texts = (0..ENTRIES)
+        .map(|_| reader.text())
+        .collect::<Option<Vec<_>>>()?;
+    let camera = if camera.is_valid() {
+        camera
+    } else {
+        Camera::default()
+    };
+    Some((texts, camera))
 }
