@@ -79,7 +79,6 @@ pub fn program_internal_flash(address: u32, data: &[u8]) -> Result<(), ()> {
 /// `None` when an interrupted erase or write left data behind that the flash can't correct, which
 /// otherwise stops the core with a bus fault.
 fn read_metadata() -> Option<[u32; 8]> {
-    const BFHFNMIGN: u32 = 1 << 8;
     const BUS_FAULTS: u32 = 0xFF00;
     const DOUBLE_ERROR: u32 = 1 << 26;
     let scb = unsafe { &*cortex_m::peripheral::SCB::PTR };
@@ -87,6 +86,7 @@ fn read_metadata() -> Option<[u32; 8]> {
     // With FAULTMASK set, BFHFNMIGN makes loads ignore bus faults.
     #[cfg(target_arch = "arm")]
     let (control, faultmask) = unsafe {
+        const BFHFNMIGN: u32 = 1 << 8;
         let faultmask: u32;
         core::arch::asm!("mrs {}, FAULTMASK", "cpsid f", out(reg) faultmask);
         let control = scb.ccr.read();
