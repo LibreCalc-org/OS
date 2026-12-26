@@ -6,6 +6,8 @@
     "force_closed_why": "SHIFT, ALPHA and HOME close any app.",
     "not_opened": "{app} couldn't open",
     "not_opened_why": "Too many apps open, or memory full.",
+    "files_not_saved": "{app}: files not saved",
+    "long_name_why": "A file name is longer than 60 bytes.",
     "not_saved": "Not saved",
     "not_saved_why": "Free up space in Settings > Storage."
   },
@@ -26,6 +28,7 @@
     "delete_title": "Delete {app}?",
     "delete_why": "A computer asked to delete this app.",
     "delete_lost": "It can only be restored by installing it again.",
+    "delete_older": "This older copy can go. Its saved files stay.",
     "deleting": "Deleting {app}",
     "preparing": "Preparing to install {app}",
     "delete": "Delete",

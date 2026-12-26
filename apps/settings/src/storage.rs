@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
-use graphite_ui::{Font, Icon, Ui, text_size};
+use graphite_ui::{Font, Icon, Ui, fit, text_size};
 use librecalc_abi::ExternalAppHeader;
 use librecalc_i18n::Lang;
 use n0120_hardware::{NWA_SECTOR, SLOT_B_START, keyboard::Key};
@@ -132,24 +132,9 @@ fn lines(value: &[u8], first: usize, rows: usize) -> (Vec<String>, usize) {
     (shown, count)
 }
 
-fn fit(key: &[u8], font: Font, width: i16) -> String {
-    let mut name = String::from_utf8_lossy(key).into_owned();
-    if text_size(&name, font).width > width {
-        while text_size(&format!("{name}..."), font).width > width && name.pop().is_some() {}
-        name += "...";
-    }
-    name
-}
-
 fn external_apps(slot: u32) -> Vec<&'static ExternalAppHeader> {
-    let mut headers = [0; 64];
-    let count = librecalc_abi::external_apps(&mut headers).unwrap_or(0) as usize;
-    let mut apps: Vec<_> = headers
-        .iter()
-        .take(count)
-        .filter(|&&address| (address >= SLOT_B_START) == (slot == 1))
-        .map(|&address| unsafe { &*(address as *const ExternalAppHeader) })
-        .collect();
+    let mut apps = graphite_ui::external_apps();
+    apps.retain(|app| (app.address() >= SLOT_B_START) == (slot == 1));
     apps.sort_by_key(|app| Reverse(app.size));
     apps
 }
@@ -186,7 +171,7 @@ fn byte_size(size: u32) -> String {
 
 impl Storage {
     pub fn title(&self) -> String {
-        fit(&self.file, Font::SmallStrong, 170)
+        fit(&String::from_utf8_lossy(&self.file), Font::SmallStrong, 170)
     }
 
     pub fn files_title(&self, s: Lang) -> String {
@@ -214,7 +199,7 @@ impl Storage {
                 &[cancel, delete],
             ),
             Prompt::DeleteFile => {
-                let name = fit(&self.file, Font::TitleStrong, 150);
+                let name = fit(&String::from_utf8_lossy(&self.file), Font::TitleStrong, 150);
                 let title = s.t("settings.delete_title").replace("{name}", &name);
                 let message = s.t("settings.delete_message");
                 ui.dialog(&title, message, &[cancel, delete])
@@ -329,7 +314,11 @@ impl Storage {
         ui.focus = self.row - self.top;
         for (key, value) in files.into_iter().skip(self.top).take(FILES) {
             let size = byte_size(value.len() as u32);
-            let name = fit(key, Font::Body, 200 - text_size(&size, Font::Body).width);
+            let name = fit(
+                &String::from_utf8_lossy(key),
+                Font::Body,
+                200 - text_size(&size, Font::Body).width,
+            );
             if ui.list_row(Icon::CircleDashed, &name, &size).clicked {
                 (self.file, self.line) = (key.into(), 0);
                 *page = Page::StorageFile;
@@ -423,7 +412,11 @@ pub fn slot(ui: &mut Ui, s: Lang, slot: u32, page: &mut Page) {
     let apps = external_apps(slot);
     for app in &apps {
         let size = app.size.next_multiple_of(NWA_SECTOR);
-        info(ui, app.name(), &byte_size(size));
+        info(
+            ui,
+            &fit(app.name(), Font::BodyStrong, 200),
+            &byte_size(size),
+        );
     }
     if !apps.is_empty() {
         ui.text(s.t("settings.storage_delete_hint"))

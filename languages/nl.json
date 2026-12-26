@@ -6,6 +6,8 @@
     "force_closed_why": "SHIFT, ALPHA en HOME sluiten elke app.",
     "not_opened": "{app} kon niet openen",
     "not_opened_why": "Te veel apps open, of geheugen vol.",
+    "files_not_saved": "{app}: bestanden niet bewaard",
+    "long_name_why": "Een bestandsnaam is langer dan 60 bytes.",
     "not_saved": "Niet opgeslagen",
     "not_saved_why": "Maak ruimte vrij: Instellingen > Opslag."
   },
@@ -26,6 +28,7 @@
     "delete_title": "{app} verwijderen?",
     "delete_why": "Een computer vroeg om deze app te verwijderen.",
     "delete_lost": "Je kunt deze app alleen herstellen door hem opnieuw te installeren.",
+    "delete_older": "Deze oude kopie kan weg. De bestanden blijven.",
     "deleting": "{app} verwijderen",
     "preparing": "{app} voorbereiden",
     "delete": "Verwijderen",

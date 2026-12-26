@@ -82,7 +82,7 @@ pub fn space(region: u32) -> Result<u32, Error> {
 }
 
 pub fn begin(owner: u32, region: u32, header: &[u8]) -> Result<u32, Error> {
-    finish_erase();
+    finish_erase()?;
     let region = regions().get(region as usize).ok_or(Error::EINVAL)?.clone();
     let header: [u8; HEADER] = header.try_into().map_err(|_| Error::EINVAL)?;
     let app: ExternalAppHeader = unsafe { core::ptr::read_unaligned(header.as_ptr().cast()) };
@@ -94,11 +94,16 @@ pub fn begin(owner: u32, region: u32, header: &[u8]) -> Result<u32, Error> {
     {
         return Err(Error::EINVAL);
     }
-    let gap = gaps(region.clone())
-        .find(|gap| gap.len() as u32 >= app.size)
-        .ok_or(Error::ENOSPC)?;
+    let mut gaps = gaps(region.clone()).filter(|gap| gap.len() as u32 >= app.size);
+    // A larger firmware grows into slot A from its start, so apps fill it from its end.
+    let address = if region.start == SLOT_B_START {
+        gaps.next().map(|gap| gap.start)
+    } else {
+        gaps.last()
+            .map(|gap| (gap.end - app.size) & !(NWA_SECTOR - 1))
+    }
+    .ok_or(Error::ENOSPC)?;
     cortex_m::interrupt::free(|cs| INSTALL.borrow(cs).set(None));
-    let address = gap.start;
     queue_erase(address, app.size);
     let install = Install {
         owner,
@@ -113,7 +118,7 @@ pub fn begin(owner: u32, region: u32, header: &[u8]) -> Result<u32, Error> {
 
 pub fn write(owner: u32, data: &[u8]) -> Result<(), Error> {
     let mut install = session(owner)?;
-    finish_erase();
+    finish_erase()?;
     let end = install
         .written
         .checked_add(data.len() as u32)
@@ -132,7 +137,7 @@ pub fn write(owner: u32, data: &[u8]) -> Result<(), Error> {
 pub fn finish(owner: u32) -> Result<u32, Error> {
     let install = session(owner)?;
     cortex_m::interrupt::free(|cs| INSTALL.borrow(cs).set(None));
-    finish_erase();
+    finish_erase()?;
     if install.written != install.size {
         return Err(Error::EINVAL);
     }
@@ -151,7 +156,7 @@ pub fn finish(owner: u32) -> Result<u32, Error> {
 }
 
 pub fn delete(address: u32) -> Result<(), Error> {
-    finish_erase();
+    finish_erase()?;
     let app = find(address).ok_or(Error::EINVAL)?;
     if crate::process::uses(address) {
         return Err(Error::EBUSY);
@@ -160,16 +165,19 @@ pub fn delete(address: u32) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn erase_next() -> u32 {
+pub fn erase_next() -> Result<u32, Error> {
     let blocks = cortex_m::interrupt::free(|cs| ERASE.borrow(cs).take());
     if blocks.is_empty() {
-        return 0;
+        return Ok(0);
     }
     flash::erase_block(blocks.start);
+    if unsafe { (blocks.start as *const u32).read_volatile() } != u32::MAX {
+        return Err(Error::EIO);
+    }
     let rest = blocks.start + NWA_SECTOR..blocks.end;
     let left = rest.len() as u32 / NWA_SECTOR;
     cortex_m::interrupt::free(|cs| ERASE.borrow(cs).set(rest));
-    left
+    Ok(left)
 }
 
 fn queue_erase(address: u32, size: u32) {
@@ -177,8 +185,9 @@ fn queue_erase(address: u32, size: u32) {
     cortex_m::interrupt::free(|cs| ERASE.borrow(cs).set(address..end));
 }
 
-fn finish_erase() {
-    while erase_next() > 0 {}
+fn finish_erase() -> Result<(), Error> {
+    while erase_next()? > 0 {}
+    Ok(())
 }
 
 fn session(owner: u32) -> Result<Install, Error> {

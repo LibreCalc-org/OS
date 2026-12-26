@@ -180,11 +180,11 @@ extern "C" fn eadk_battery_is_charging() -> bool {
     librecalc_abi::battery().is_ok_and(|status| status >> 8 & 1 != 0)
 }
 
-/// 0 is empty, then one per 20 %.
+/// Epsilon's levels, from 0 (empty) to 4 (full).
 #[unsafe(no_mangle)]
 extern "C" fn eadk_battery_level() -> u8 {
     let percent = librecalc_abi::battery().map_or(0, |status| status & 0xFF);
-    ((percent + 10) / 20).min(5) as u8
+    ((percent + 12) / 25).min(4) as u8
 }
 
 #[unsafe(no_mangle)]

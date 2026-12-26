@@ -63,6 +63,26 @@ pub fn wrap(text: &str, font: Font, width: i16) -> Vec<String> {
     lines
 }
 
+pub fn fit(text: &str, font: Font, width: i16) -> String {
+    let mut text = String::from(text);
+    if text_size(&text, font).width > width {
+        while text_size(&alloc::format!("{text}..."), font).width > width && text.pop().is_some() {}
+        text += "...";
+    }
+    text
+}
+
+pub fn external_apps() -> Vec<&'static librecalc_abi::ExternalAppHeader> {
+    let count = librecalc_abi::external_apps(&mut []).unwrap_or(0) as usize;
+    let mut headers = alloc::vec![0; count];
+    let count = librecalc_abi::external_apps(&mut headers).unwrap_or(0) as usize;
+    headers.truncate(count);
+    headers
+        .iter()
+        .map(|&address| unsafe { &*(address as *const librecalc_abi::ExternalAppHeader) })
+        .collect()
+}
+
 /// Never 0, which is an app's own overlay.
 fn id(title: &str) -> u32 {
     title.bytes().fold(0x811C_9DC5, |hash, byte| {

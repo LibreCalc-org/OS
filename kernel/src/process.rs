@@ -201,7 +201,7 @@ fn paused_parent(processes: &Processes, id: u32) -> Option<u32> {
     (slot.state == State::Paused).then_some(parent)
 }
 
-pub fn exit(owner: u32, result: Result<u32, Error>) -> usize {
+pub fn exit(owner: u32, mut result: Result<u32, Error>) -> usize {
     let files = cortex_m::interrupt::free(|cs| {
         let processes = PROCESSES.borrow(cs).borrow();
         owner
@@ -210,7 +210,8 @@ pub fn exit(owner: u32, result: Result<u32, Error>) -> usize {
             .map_or(0, |p| p.files)
     });
     if files != 0 {
-        crate::epsilon_storage::save(files);
+        let saved = crate::epsilon_storage::save(files, result.is_err());
+        result = result.and_then(|code| saved.map(|()| code));
     }
     crate::led::set(0);
     cortex_m::interrupt::free(|cs| {

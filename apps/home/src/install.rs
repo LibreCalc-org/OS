@@ -42,6 +42,9 @@ pub enum Request {
     Delete {
         address: u32,
     },
+    Installed {
+        address: u32,
+    },
     Changed,
 }
 
@@ -95,6 +98,10 @@ impl Channel {
         (None, if self.progress.is_some() { 1 } else { 20 })
     }
 
+    pub fn connected(&mut self) -> bool {
+        self.link.receive().is_ok()
+    }
+
     pub fn answer(&mut self, status: u8, payload: &[u8]) {
         self.link.answer(status, payload);
     }
@@ -103,7 +110,7 @@ impl Channel {
         match command {
             b'L' => {
                 let mut list = String::new();
-                for app in crate::external_apps() {
+                for app in graphite_ui::external_apps() {
                     list += &format!("{:08x} {} {}\n", app.address(), app.size, app.name());
                 }
                 self.answer(OK, list.as_bytes());
@@ -130,7 +137,10 @@ impl Channel {
             b'F' => {
                 self.progress = None;
                 match librecalc_abi::external_app_finish() {
-                    Ok(address) => self.answer(OK, &address.to_le_bytes()),
+                    Ok(address) => {
+                        self.answer(OK, &address.to_le_bytes());
+                        return Some(Request::Installed { address });
+                    }
                     Err(error) => self.fail(error),
                 }
                 return Some(Request::Changed);

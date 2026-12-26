@@ -7,24 +7,43 @@ const WIDTH: usize = 55;
 const HEIGHT: usize = 56;
 pub const SIZE: usize = 40;
 
-// Leaked, since the UI takes `'static` image data; keyed by content, so a reinstall leaks nothing.
-pub struct Icons(Vec<(u32, &'static [u8])>);
+/// How far from the selected tile an icon can be on screen: two rows of three, and two more tiles.
+pub const REACH: usize = 8;
+
+/// The icons around the selected tile. The UI takes `'static` image data, so each place is leaked
+/// once and reused by the tile that many further on, which is never on screen together with it.
+pub struct Icons([Place; 2 * REACH + 1]);
+
+#[derive(Clone, Copy)]
+struct Place {
+    hash: u32,
+    pixels: Option<*mut [u8]>,
+}
 
 impl Icons {
     pub const fn new() -> Self {
-        Self(Vec::new())
+        let place = Place {
+            hash: 0,
+            pixels: None,
+        };
+        Self([place; 2 * REACH + 1])
     }
 
-    pub fn get(&mut self, compressed: &[u8]) -> Option<&'static [u8]> {
+    pub fn get(&mut self, tile: usize, compressed: &[u8]) -> Option<&'static [u8]> {
         let hash = compressed.iter().fold(0x811C_9DC5_u32, |hash, &byte| {
             (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
         });
-        if let Some(&(_, icon)) = self.0.iter().find(|&&(known, _)| known == hash) {
-            return Some(icon);
+        let place = &mut self.0[tile % (2 * REACH + 1)];
+        if place.pixels.is_none() || place.hash != hash {
+            let icon = scale(&decompress(compressed)?).into_boxed_slice();
+            match place.pixels {
+                // No frame is being drawn now, so nothing reads the old icon.
+                Some(pixels) => unsafe { (*pixels).copy_from_slice(&icon) },
+                None => place.pixels = Some(Box::into_raw(icon)),
+            }
+            place.hash = hash;
         }
-        let icon: &'static [u8] = Box::leak(scale(&decompress(compressed)?).into_boxed_slice());
-        self.0.push((hash, icon));
-        Some(icon)
+        place.pixels.map(|pixels| unsafe { &*pixels })
     }
 }
 

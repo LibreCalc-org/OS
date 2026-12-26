@@ -76,7 +76,7 @@ macro_rules! syscall_definitions {
                 if !crate::process::is_boot_app(owner) {
                     return Err(Error::EACCES);
                 }
-                Ok(crate::external_apps::erase_next())
+                crate::external_apps::erase_next()
             }
             /// A region's free bytes in the high half, its whole length in the low half. The free
             /// bytes may be in several runs: `external_app_space` is the largest app that fits.

@@ -130,37 +130,84 @@ fn fill(files: &mut [u8]) {
     }
 }
 
-pub fn save(files: usize) {
+/// Puts the app's files back in the store: all of them, or none when there is no room for them.
+/// An app that was closed by force may have been replacing a file, so then nothing is deleted.
+pub fn save(files: usize, forced: bool) -> Result<(), Error> {
     let files = unsafe { core::slice::from_raw_parts(files as *const u8, SIZE + 4) };
-    if !parse(files, |_, _| {}) {
-        return;
+    let (mut size, mut count, mut long) = (0, 0, false);
+    let valid = parse(files, |name, content| {
+        if PREFIX.len() + name.len() > KEY {
+            long = true;
+            return;
+        }
+        let records = 1 + usize::from(content.len() > storage::MAX_VALUE);
+        count += records;
+        size += records * (RECORD + PREFIX.len() + name.len()) + content.len();
+    });
+    if !valid {
+        return Ok(());
     }
+    let gone = |stored: &[u8]| {
+        let mut kept = false;
+        parse(files, |name, _| kept |= name == &stored[PREFIX.len()..]);
+        !kept
+    };
+    let (used, capacity) = storage::stats();
+    let mut used = used as usize;
+    let mut keys = 0;
+    while let Ok(key) = storage::keys(&[], keys as u32) {
+        keys += 1;
+        count += 1;
+        if (key.starts_with(PREFIX) || key.starts_with(REST)) && !(forced && gone(key)) {
+            used -= RECORD + key.len() + storage::get(key).map_or(0, <[u8]>::len);
+            count -= 1;
+        }
+    }
+    if used + size > capacity as usize || count > librecalc_abi::STORE_KEYS {
+        return Err(Error::ENOSPC);
+    }
+
+    let mut result = write(files);
+    if !forced {
+        for prefix in [PREFIX, REST] {
+            let mut index = 0;
+            while let Ok(stored) = storage::keys(prefix, index) {
+                if !gone(stored) || storage::del(&key_for(stored, &[])).is_err() {
+                    index += 1;
+                }
+            }
+        }
+        // The files that are gone may have been in the way.
+        if result.is_err() {
+            result = write(files);
+        }
+    }
+    result?;
+    if long { Err(Error::EMSGSIZE) } else { Ok(()) }
+}
+
+fn write(files: &[u8]) -> Result<(), Error> {
+    let mut result = Ok(());
     parse(files, |name, content| {
         if PREFIX.len() + name.len() > KEY {
             return;
         }
         let (first, rest) = content.split_at(content.len().min(storage::MAX_VALUE));
-        let _ = storage::set(&key_for(PREFIX, name), first);
         let rest_key = key_for(REST, name);
-        let _ = if rest.is_empty() {
-            storage::del(&rest_key)
-        } else {
-            storage::set(&rest_key, rest)
-        };
-    });
-    for prefix in [PREFIX, REST] {
-        let mut index = 0;
-        while let Ok(stored) = storage::keys(prefix, index) {
-            let mut kept = false;
-            parse(files, |name, _| kept |= name == &stored[prefix.len()..]);
-            let key = key_for(stored, &[]);
-            if kept || storage::del(&key).is_err() {
-                index += 1;
+        let saved = storage::set(&key_for(PREFIX, name), first).and_then(|()| {
+            if rest.is_empty() {
+                let _ = storage::del(&rest_key);
+                Ok(())
+            } else {
+                storage::set(&rest_key, rest)
             }
-        }
-    }
+        });
+        result = result.and(saved);
+    });
+    result
 }
 
+const RECORD: usize = 8;
 const KEY: usize = 64;
 
 struct Key([u8; KEY], usize);

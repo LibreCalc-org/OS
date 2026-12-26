@@ -379,6 +379,8 @@ pub fn run(mut app: impl FnMut(&mut Ui)) -> u32 {
             let (title, why) = match error {
                 Error::EFAULT => (s.t("ui.crashed"), s.t("ui.crashed_why")),
                 Error::EINTR => (s.t("ui.force_closed"), s.t("ui.force_closed_why")),
+                Error::ENOSPC => (s.t("ui.files_not_saved"), s.t("ui.not_saved_why")),
+                Error::EMSGSIZE => (s.t("ui.files_not_saved"), s.t("ui.long_name_why")),
                 _ => (s.t("ui.not_opened"), s.t("ui.not_opened_why")),
             };
             let title = title.replace("{app}", name);
@@ -1061,7 +1063,7 @@ impl Ui {
     pub fn launch(&mut self, app: u32) -> Result<u32, Error> {
         let result = librecalc_abi::launch(app);
         self.held = librecalc_abi::wait_event(self.held, 0).unwrap_or(self.held);
-        if matches!(result, Ok(_) | Err(Error::EFAULT | Error::EINTR)) {
+        if matches!(result, Ok(_) | Err(Error::EFAULT | Error::EINTR | Error::ENOSPC | Error::EMSGSIZE)) {
             self.entrance = Some(-320);
         }
         self.failed = result.err().map(|error| (app, error));
