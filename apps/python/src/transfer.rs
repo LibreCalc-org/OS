@@ -2,8 +2,8 @@
 
 use crate::port::Global;
 use crate::scripts;
+use alloc::borrow::Cow;
 use alloc::string::String;
-use alloc::vec::Vec;
 use librecalc_usb::{Link, Protocol};
 
 const OK: u8 = 0;
@@ -47,9 +47,13 @@ pub fn poll(busy: bool) -> (Action, u64) {
     })
 }
 
-fn handle(command: u8, name: &[u8], data: &[u8]) -> (u8, Vec<u8>, Action) {
+fn handle(command: u8, name: &[u8], data: &[u8]) -> (u8, Cow<'static, [u8]>, Action) {
     if command == b'L' {
-        return (OK, scripts::list().join("\n").into_bytes(), Action::None);
+        return (
+            OK,
+            scripts::list().join("\n").into_bytes().into(),
+            Action::None,
+        );
     }
     let Some(file) = core::str::from_utf8(name).ok().and_then(scripts::file_name) else {
         let status = if matches!(command, b'P' | b'G' | b'D' | b'R') {
@@ -57,32 +61,28 @@ fn handle(command: u8, name: &[u8], data: &[u8]) -> (u8, Vec<u8>, Action) {
         } else {
             BAD_REQUEST
         };
-        return (status, Vec::new(), Action::None);
+        return (status, Cow::default(), Action::None);
     };
     let exists = scripts::size(&file).is_some();
     match command {
         b'P' => match core::str::from_utf8(data) {
             Ok(source) => match scripts::save(&file, source) {
-                Ok(()) => (OK, Vec::new(), Action::Changed),
-                Err(_) => (STORAGE_FULL, Vec::new(), Action::None),
+                Ok(()) => (OK, Cow::default(), Action::Changed),
+                Err(_) => (STORAGE_FULL, Cow::default(), Action::None),
             },
-            Err(_) => (
-                BAD_REQUEST,
-                b"scripts are UTF-8 text".to_vec(),
-                Action::None,
-            ),
+            Err(_) => (BAD_REQUEST, b"scripts are UTF-8 text".into(), Action::None),
         },
-        _ if !exists => (NOT_FOUND, Vec::new(), Action::None),
+        _ if !exists => (NOT_FOUND, Cow::default(), Action::None),
         b'G' => (
             OK,
-            scripts::load(&file).unwrap_or_default().into_bytes(),
+            scripts::load(&file).unwrap_or_default().as_bytes().into(),
             Action::None,
         ),
         b'D' => {
             scripts::delete(&file);
-            (OK, Vec::new(), Action::Changed)
+            (OK, Cow::default(), Action::Changed)
         }
-        b'R' => (OK, Vec::new(), Action::Run(file)),
-        _ => (BAD_REQUEST, Vec::new(), Action::None),
+        b'R' => (OK, Cow::default(), Action::Run(file)),
+        _ => (BAD_REQUEST, Cow::default(), Action::None),
     }
 }

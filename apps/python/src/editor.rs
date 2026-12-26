@@ -114,8 +114,11 @@ impl Default for Editor {
 impl Editor {
     pub fn new(source: &str) -> Self {
         // MicroPython ends a line at any of these.
-        let source = source.replace("\r\n", "\n").replace('\r', "\n");
-        let lines = source.split('\n').map(String::from).collect();
+        let lines = source
+            .split("\r\n")
+            .flat_map(|part| part.split(['\r', '\n']))
+            .map(String::from)
+            .collect();
         Self {
             lines,
             row: 0,

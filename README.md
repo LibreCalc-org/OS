@@ -1,6 +1,6 @@
 # LibreCalc
 
-LibreCalc is an experimental, independent operating system project for the
+LibreCalc is an independent operating system project for the
 NumWorks N0120 calculator.
 
 ## Documentation
@@ -12,7 +12,7 @@ AI agents should read [AGENTS.md](AGENTS.md) before working on this repository.
 ## Installation
 You need an exploit like [Slothax](https://slothax.librecalc.nl) or [Librehax](https://librehax.librecalc.nl/) to unlock the stock bootloader and overwrite it with LibreCalc.
 
-If you want to install LibreCalc using SWD, check https://blog.ayabusa.dev/2025/11/07/lets-create-an-os-for-the-numworks-a-different-approach-part-2/
+If you want to install LibreCalc using SWD, check out [this blog](https://blog.ayabusa.dev/2025/11/07/lets-create-an-os-for-the-numworks-a-different-approach-part-2/)
 
 ## Workspace
 - `bootloader/` is the bootloader that lives in the internal flash. Its goal is to boot the kernel from external flash, and to provide a DFU interface for flashing.

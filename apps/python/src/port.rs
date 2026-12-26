@@ -22,7 +22,7 @@ unsafe extern "C" {
     fn lc_python_needs_more(source: *const u8) -> i32;
 }
 
-const HEAP_SIZE: usize = 96 * 1024;
+const HEAP_SIZE: usize = 112 * 1024;
 const STACK_SIZE: usize = 32 * 1024;
 
 // State the hooks share with the app. The app has one thread, so this is only unsound if

@@ -210,7 +210,8 @@ impl Frames {
                 return Some(Frame::Refused(id));
             }
             if self.received.len() < end {
-                self.received.reserve_exact(end - self.received.len());
+                let room = end + USB_BLOCK_SIZE;
+                self.received.reserve_exact(room - self.received.len());
                 return None;
             }
             if !crc(crc(!0, &self.received[..14]), &self.received[HEADER..end]) != sum {
@@ -301,6 +302,16 @@ mod tests {
         let expected = vec![(1, Some(b"x = 1".to_vec())), (2, Some(vec![]))];
         assert_eq!(read(&bytes, false), expected);
         assert_eq!(read(&bytes, true), vec![(1, None), (2, None)]);
+    }
+
+    #[test]
+    fn the_buffer_does_not_grow_after_the_header() {
+        let mut frames = Frames {
+            received: frame(1, b"a.py", &[b'a'; 100])[..HEADER].to_vec(),
+            skip: 0,
+        };
+        assert!(frames.next(&PROTOCOL, false).is_none());
+        assert!(frames.received.capacity() >= HEADER + 4 + 100 + USB_BLOCK_SIZE);
     }
 
     #[test]

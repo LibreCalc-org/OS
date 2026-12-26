@@ -192,7 +192,7 @@ fn main() -> u32 {
                 transfer::Action::Changed => files = scripts::list(),
                 transfer::Action::Run(file) if ready => {
                     files = scripts::list();
-                    run(&scripts::load(&file).unwrap_or_default(), false, &file);
+                    run(scripts::load(&file).unwrap_or_default(), false, &file);
                     next = Some(Screen::Shell);
                     ui.repaint_all();
                 }
@@ -294,10 +294,9 @@ fn main() -> u32 {
                         // Both save; Var then runs the script in the shell.
                         let run_it = ui.take(Key::Var);
                         ui.take(Key::Back);
-                        let source = source(editor);
-                        match scripts::save(file, &source) {
+                        match scripts::save(file, &source(editor)) {
                             Ok(()) if run_it && ready => {
-                                run(&source, false, file);
+                                run(scripts::load(file).unwrap_or_default(), false, file);
                                 next = Some(Screen::Shell);
                                 ui.repaint_all();
                             }
@@ -359,7 +358,7 @@ fn main() -> u32 {
                     match picked {
                         Some(0) if ready => {
                             let source = scripts::load(&file).unwrap_or_default();
-                            run(&source, false, &file);
+                            run(source, false, &file);
                             next = Some(Screen::Shell);
                             ui.repaint_all();
                         }
@@ -367,7 +366,7 @@ fn main() -> u32 {
                             let source = scripts::load(&file).unwrap_or_default();
                             next = Some(Screen::Editor {
                                 file,
-                                editor: Editor::new(&source),
+                                editor: Editor::new(source),
                             });
                         }
                         Some(2) => {
