@@ -151,18 +151,8 @@ fn frame(ui: &mut Ui, app: &mut App) {
     }
     // After the graph, whose search may just have ended.
     let hints: Vec<(&str, &str)> = match app.tabs.selected {
-        _ if !inside => [
-            ("←→", "grapher.tabs_hint"),
-            ("OK", "grapher.open"),
-            ("Back", "grapher.quit"),
-        ]
-        .into(),
-        FUNCTIONS => [
-            ("OK", "grapher.options"),
-            ("EXE", "grapher.next"),
-            ("Back", "grapher.back_tabs"),
-        ]
-        .into(),
+        _ if !inside => Vec::new(),
+        FUNCTIONS => Vec::new(),
         GRAPH => app.graph.hints(),
         SPACE => app.space.hints(),
         _ => app.table.hints(&app.functions),
@@ -171,7 +161,9 @@ fn frame(ui: &mut Ui, app: &mut App) {
         .into_iter()
         .map(|(key, action)| (key, s.t(action)))
         .collect();
-    ui.hints(&hints);
+    if !hints.is_empty() {
+        ui.hints(&hints);
+    }
 
     app.graph.menus(ui, &app.functions, app.angle, &mut changed);
     app.table.menu(ui, &mut changed);

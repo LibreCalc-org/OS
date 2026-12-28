@@ -383,7 +383,6 @@ impl View {
             return [
                 ("Toolbox", "grapher.solid"),
                 ("EXE", "grapher.open"),
-                ("Back", "grapher.back_tabs"),
             ]
             .into();
         }

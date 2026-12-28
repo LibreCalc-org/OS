@@ -22,6 +22,8 @@ pub const LANGUAGE: &[u8] = b"settings/language";
 pub const BRIGHTNESS: &[u8] = b"settings/brightness";
 /// Dernière heure réglée : (heures << 16) | (minutes << 8) | secondes
 pub const TIME: &[u8] = b"settings/time";
+/// Measured frequency of the oscillator behind the clock, in mHz. Written by the kernel.
+pub const CLOCK_RATE: &[u8] = b"settings/clock_rate";
 /// Minutes without a key press before the calculator goes to sleep: 0 = default 5,
 /// `u32::MAX` = never. It doesn't while USB powers it.
 pub const AUTO_OFF: &[u8] = b"settings/auto_off";

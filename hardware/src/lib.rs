@@ -39,7 +39,7 @@ pub use mcu::{
     screen_off, screen_on, serial_number, standby, suspend,
 };
 pub use mmio::*;
-pub use rtc::{calendar_us, get_time, initialize_rtc, set_time};
+pub use rtc::{RTC_RATE, calendar_us, get_time, initialize_rtc, set_rtc_rate, set_time};
 pub use spi::{erase_external_flash, initialize_spi, program_external_flash};
 pub use timer::{initialize_timer, micros, sleep_until};
-pub use usb::{UsbBus, initialize_usb, initialize_usb_hardware, usb_powered};
+pub use usb::{UsbBus, initialize_usb, initialize_usb_hardware, usb_frame, usb_powered};

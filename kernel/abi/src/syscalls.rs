@@ -173,6 +173,7 @@ macro_rules! syscall_definitions {
                 let s = seconds.min(59);
                 let time = (h << 16) | (m << 8) | s;
                 n0120_hardware::set_time(h, m, s);
+                crate::usb::restart_calibration();
                 crate::storage::set(librecalc_abi::setting::TIME, &time.to_le_bytes())
             }
             0x70 => fn usb_read(buffer: &mut [u8]) -> u32 {

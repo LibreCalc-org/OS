@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! One vendor-specific bulk channel, exclusively owned by the active app.
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use cortex_m::{interrupt::Mutex, peripheral::NVIC};
-use librecalc_abi::{Error, USB_PACKET_SIZE};
-use n0120_hardware::{FAST_CPU_MHZ, UsbBus, initialize_usb, micros, serial_number, usb_powered};
+use librecalc_abi::{Error, USB_PACKET_SIZE, setting::CLOCK_RATE};
+use n0120_hardware::{
+    FAST_CPU_MHZ, RTC_RATE, UsbBus, calendar_us, initialize_usb, micros, serial_number,
+    set_rtc_rate, usb_frame, usb_powered,
+};
 use stm32h7::stm32h725::{self, Interrupt, interrupt};
 use usb_device::{
     UsbError,
@@ -22,6 +25,7 @@ struct Device {
 }
 
 static DEVICE: Mutex<RefCell<Option<Device>>> = Mutex::new(RefCell::new(None));
+static MEASURED: Mutex<Cell<Option<Measured>>> = Mutex::new(Cell::new(None));
 static mut RECEIVED: Ring<8192> = Ring::new();
 static mut SENDING: Ring<4096> = Ring::new();
 
@@ -82,6 +86,79 @@ pub fn computer() -> bool {
         device.computer &= device.present();
         device.computer
     })
+}
+
+/// The clock against the computer's frames, one a millisecond: the calendar at the start, the last
+/// frame's number and its time on the timer, and the frames since the start.
+#[derive(Clone, Copy)]
+struct Measured {
+    start: u64,
+    frame: u32,
+    timer: u64,
+    frames: u64,
+}
+
+/// The measured frequency of the oscillator behind the clock, in mHz.
+pub fn clock_rate() -> u32 {
+    crate::storage::get(CLOCK_RATE)
+        .ok()
+        .and_then(|value| value.try_into().ok())
+        .map_or(RTC_RATE, u32::from_le_bytes)
+        .clamp(29_400_000, 33_600_000)
+}
+
+/// Measures anew, after the clock was set.
+pub fn restart_calibration() {
+    cortex_m::interrupt::free(|cs| MEASURED.borrow(cs).set(None));
+}
+
+/// Corrects the clock's rate every minute while a computer is attached. Call every few seconds.
+pub fn calibrate_clock() {
+    let last = cortex_m::interrupt::free(|cs| MEASURED.borrow(cs).get());
+    if last.is_some_and(|last| micros() < last.timer + 1_000_000) {
+        return;
+    }
+    let sample = cortex_m::interrupt::free(|_| {
+        let frame = usb_frame().filter(|_| computer())?;
+        Some((frame, calendar_us(), micros()))
+    });
+    let next = sample.and_then(|(frame, calendar, timer)| {
+        let mut next = Measured {
+            start: calendar,
+            frame,
+            timer,
+            frames: 0,
+        };
+        if let Some(last) = last {
+            // The number wraps at 2048. The timer is right within a few percent: enough to tell
+            // how often it did, and that no frames were missed.
+            let passed = (timer - last.timer) / 1_000;
+            let off =
+                (frame.wrapping_sub(last.frame).wrapping_sub(passed as u32) << 21) as i32 >> 21;
+            if passed <= 10_000 && u64::from(off.unsigned_abs()) <= 2 + passed / 16 {
+                next.start = last.start;
+                next.frames = last.frames + passed.saturating_add_signed(off.into());
+            }
+        }
+        // Two whole cycles of the RTC's own correction, which it spreads over 32 seconds.
+        if next.frames >= 64_000 {
+            let counted = calendar.saturating_sub(next.start);
+            correct_clock(u64::from(clock_rate()) * counted / (next.frames * 1_000));
+            return None;
+        }
+        Some(next)
+    });
+    cortex_m::interrupt::free(|cs| MEASURED.borrow(cs).set(next));
+}
+
+fn correct_clock(rate: u64) {
+    // The oscillator stays within these. Less than 50 ppm, 4 seconds a day, isn't worth a write.
+    if (29_400_000..=33_600_000).contains(&rate)
+        && rate.abs_diff(clock_rate().into()) >= 1_600
+        && crate::storage::set(CLOCK_RATE, &(rate as u32).to_le_bytes()).is_ok()
+    {
+        set_rtc_rate(rate as u32);
+    }
 }
 
 pub fn read(owner: u32, buffer: &mut [u8]) -> Result<u32, Error> {

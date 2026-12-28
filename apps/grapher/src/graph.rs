@@ -15,6 +15,8 @@ use n0120_hardware::{
 pub const WIDTH: i16 = 320;
 pub const HEIGHT: i16 = 162;
 const BAND: i16 = 18;
+/// The height of the hint bar, which the band replaces when there are no hints.
+const HINTS: i16 = 26;
 const DIGITS: usize = 6;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -537,25 +539,29 @@ impl Graph {
                 .into(),
             }
         };
-        let top = HEIGHT - BAND;
+        let (top, band) = if !inside || self.bound.is_some() {
+            (HEIGHT, HINTS)
+        } else {
+            (HEIGHT - BAND, BAND)
+        };
         let background = ui.theme.surface;
         plot.rect(
             Rect {
                 x: 0,
                 y: top,
                 width: WIDTH,
-                height: BAND,
+                height: band,
             },
             background,
-            235,
+            if top < HEIGHT { 235 } else { 255 },
         );
         let mut x = 8;
         for (text, color) in parts.iter().filter(|part| !part.0.is_empty()) {
             let size = text_size(text, Font::Small);
-            plot.text_at(text, x, top + (BAND - size.height) / 2, Font::Small, *color);
+            plot.text_at(text, x, top + (band - size.height) / 2, Font::Small, *color);
             x += size.width + 8;
         }
-        ui.shapes(WIDTH, HEIGHT, plot.finish());
+        ui.shapes(WIDTH, top + band, plot.finish());
         *changed |= self.window != before;
     }
 
@@ -570,17 +576,11 @@ impl Graph {
             ]
             .into()
         } else if self.bound.is_some() {
-            [
-                ("←→", "grapher.move"),
-                ("OK", "grapher.confirm"),
-                ("Back", "grapher.cancel"),
-            ]
-            .into()
+            Vec::new()
         } else {
             [
                 ("Toolbox", "grapher.tools"),
                 ("+-", "grapher.zoom"),
-                ("Back", "grapher.back_tabs"),
             ]
             .into()
         }

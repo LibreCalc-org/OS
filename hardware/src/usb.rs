@@ -35,6 +35,16 @@ pub fn usb_powered() -> bool {
     port.idr().read().bits() & (1 << 9) != 0
 }
 
+/// The number of the last frame, up to 2047: a computer starts one every millisecond, timed by
+/// its crystal. None while it has the bus suspended.
+pub fn usb_frame() -> Option<u32> {
+    let status = unsafe { &*stm32h725::OTG1_HS_DEVICE::ptr() }.dsts().read();
+    status
+        .suspsts()
+        .bit_is_clear()
+        .then(|| u32::from(status.fnsof().bits()) & 0x7FF)
+}
+
 pub fn initialize_usb_hardware() {
     let rcc = unsafe { &*stm32h725::RCC::ptr() };
     let crs = unsafe { &*stm32h725::CRS::ptr() };

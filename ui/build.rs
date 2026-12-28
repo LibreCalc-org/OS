@@ -2,12 +2,13 @@
 use std::{fmt::Write, fs};
 
 /// name, file in assets/, size in px
-const FONTS: [(&str, &str, f32); 8] = [
+const FONTS: [(&str, &str, f32); 9] = [
     ("Small", "PlusJakartaSans-Medium", 11.0),
     ("SmallStrong", "PlusJakartaSans-SemiBold", 11.0),
     ("Body", "PlusJakartaSans-Medium", 13.0),
     ("BodyStrong", "PlusJakartaSans-SemiBold", 13.0),
     ("TitleStrong", "PlusJakartaSans-SemiBold", 15.0),
+    ("SymbolStrong", "PlusJakartaSans-SemiBold", 24.0),
     ("DisplayStrong", "PlusJakartaSans-SemiBold", 48.0),
     ("Code", "JetBrainsMono-Medium", 13.0),
     ("CodeSmall", "JetBrainsMono-Medium", 11.0),
@@ -134,11 +135,12 @@ fn main() {
         out += &format!("static FONTS: [FontData; {}] = [\n", FONTS.len());
         for (name, file, size) in FONTS {
             let path = format!("assets/{file}.ttf");
-            // The clock's large font only needs digits, separators and the '?' fallback.
-            let (first, last, extra) = if name == "DisplayStrong" {
-                ('.', '?', "")
-            } else {
-                (' ', '\u{ff}', EXTRA)
+            // The large fonts only hold what they show, and the '?' fallback: digits and
+            // separators for the clock, also letters for element symbols.
+            let (first, last, extra) = match name {
+                "DisplayStrong" => ('.', '?', ""),
+                "SymbolStrong" => ('0', 'z', ""),
+                _ => (' ', '\u{ff}', EXTRA),
             };
             out += &rasterize(
                 &path,

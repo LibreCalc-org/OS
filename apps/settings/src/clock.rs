@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use alloc::format;
-use graphite_ui::{Align, Font, Tabs, Ui};
+use alloc::{format, vec::Vec};
+use graphite_ui::{Align, Command, Font, Shape, Tabs, Ui, text_size};
 use librecalc_i18n::Lang;
-use n0120_hardware::keyboard::Key;
+use n0120_hardware::{Rect, keyboard::Key};
 
 #[derive(Default)]
 pub struct Clock {
@@ -71,4 +71,106 @@ impl Clock {
             ui.spacer();
         });
     }
+}
+
+const WHEEL: (i16, i16) = (80, 156);
+const STEP: i16 = 34;
+
+#[derive(Default)]
+pub struct Wheels {
+    opened: [i16; 2],
+    values: [i16; 2],
+}
+
+impl Wheels {
+    pub fn new(hours: u32, minutes: u32) -> Self {
+        let values = [hours as i16, minutes as i16];
+        Self {
+            opened: values,
+            values,
+        }
+    }
+
+    pub fn save(&self) {
+        let [hours, minutes] = [
+            self.values[0].rem_euclid(24),
+            self.values[1].rem_euclid(60),
+        ];
+        if [hours, minutes] == self.opened {
+            return;
+        }
+        // With only the hours changed, the clock runs on.
+        let (minutes, seconds) = if minutes == self.opened[1] {
+            let now = librecalc_abi::get_time().unwrap_or(0);
+            (now >> 8 & 0xFF, now & 0xFF)
+        } else {
+            (minutes as u32, 0)
+        };
+        graphite_ui::shared::saved(librecalc_abi::set_time(hours as u32, minutes, seconds));
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) -> bool {
+        let turned = &mut self.values[ui.focus.min(1)];
+        *turned += i16::from(ui.take(Key::Down)) - i16::from(ui.take(Key::Up));
+        if turned.abs() > 900 {
+            *turned %= 120;
+        }
+        let [hours, minutes] = self.values;
+
+        ui.column().grow(1).align(Align::Center).show(|ui| {
+            ui.spacer();
+            ui.row().gap(12).align(Align::Center).show(|ui| {
+                wheel(ui, hours, 24);
+                ui.text(":").font(Font::SymbolStrong);
+                wheel(ui, minutes, 60);
+            });
+            ui.spacer();
+        });
+        ui.take(Key::OK) || ui.take(Key::EXE)
+    }
+}
+
+fn wheel(ui: &mut Ui, value: i16, count: i16) {
+    let (width, height) = WHEEL;
+    let window = Rect {
+        x: 0,
+        y: height / 2 - 21,
+        width,
+        height: 42,
+    };
+    let (text, secondary) = (ui.theme.text, ui.theme.secondary);
+    let mut shapes: Vec<Command> = alloc::vec![Command {
+        rect: window,
+        clip: Rect::default(),
+        color: ui.theme.surface,
+        shape: Shape::Fill {
+            radius: 10,
+            alpha: 255,
+        },
+    }];
+    let turned = ui.animate(value * STEP, 150);
+    for number in turned / STEP - 3..=turned / STEP + 3 {
+        let away = number * STEP - turned;
+        let (font, color) = if away.abs() < STEP / 2 {
+            (Font::SymbolStrong, text)
+        } else {
+            (Font::TitleStrong, secondary)
+        };
+        let label = format!("{:02}", number.rem_euclid(count));
+        let size = text_size(&label, font);
+        shapes.push(Command {
+            rect: Rect {
+                x: (width - size.width) / 2,
+                y: height / 2 + away - size.height / 2,
+                ..size
+            },
+            clip: Rect::default(),
+            color,
+            shape: Shape::Text(label, font),
+        });
+    }
+    ui.shapes(width, height, shapes)
+        .radius(10)
+        .highlight(window)
+        .focusable();
 }

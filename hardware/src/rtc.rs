@@ -13,10 +13,12 @@ const RTC_ISR: *mut u32 = 0x5800_400C as *mut u32;
 const RTC_PRER: *mut u32 = 0x5800_4010 as *mut u32;
 const RTC_WPR: *mut u32 = 0x5800_4024 as *mut u32;
 const RTC_SSR: *mut u32 = 0x5800_4028 as *mut u32;
+const RTC_CALR: *mut u32 = 0x5800_403C as *mut u32;
 
-// 32 kHz -> 1 Hz
-const PREDIV_A: u32 = 127;
-const PREDIV_S: u32 = 249;
+/// Nominal LSI frequency in mHz. The real one is up to 2 % off, and drifts with temperature.
+pub const RTC_RATE: u32 = 32_000_000;
+/// The first prescaler divides by 4: the least that lets RTC_CALR speed the clock up.
+const PREDIV_A: u32 = 3;
 
 fn to_bcd(val: u32) -> u32 {
     ((val / 10) << 4) | (val % 10)
@@ -26,8 +28,59 @@ fn from_bcd(bcd: u32) -> u32 {
     ((bcd >> 4) & 0x0F) * 10 + (bcd & 0x0F)
 }
 
-/// Starts the RTC, using `initial_time` only if the calendar was lost.
-pub fn initialize_rtc(initial_time: u32) {
+/// The ticks per second the calendar counts at a `rate` in mHz, and RTC_CALR for what's left.
+/// `ticks` stay as they are if RTC_CALR can make up for them: changing them stops the clock.
+fn dividers(rate: u32, ticks: u32) -> (u32, u32) {
+    let pulses = |ticks: u32| {
+        let wanted = i64::from(ticks) * 4_000;
+        (wanted - i64::from(rate)) * (1 << 20) / wanted.max(1)
+    };
+    let ticks = if pulses(ticks).abs() < 500 {
+        ticks
+    } else {
+        (rate + 2_000) / 4_000
+    };
+    let calibration = match pulses(ticks) as i32 {
+        more @ 1.. => 1 << 15 | (512 - more) as u32,
+        fewer => -fewer as u32,
+    };
+    (ticks, calibration)
+}
+
+/// Makes a second last one second, for an LSI that runs at `rate` mHz.
+pub fn set_rtc_rate(rate: u32) {
+    cortex_m::interrupt::free(|_| unsafe {
+        let prescalers = RTC_PRER.read_volatile();
+        let current = if prescalers >> 16 == PREDIV_A {
+            (prescalers & 0x7FFF) + 1
+        } else {
+            0
+        };
+        let (ticks, calibration) = dividers(rate, current);
+
+        RTC_WPR.write_volatile(0xCA);
+        RTC_WPR.write_volatile(0x53);
+        if ticks != current {
+            RTC_ISR.write_volatile(RTC_ISR.read_volatile() | (1 << 7)); // INIT = 1
+            while (RTC_ISR.read_volatile() & (1 << 6)) == 0 {} // INITF
+            // The manual asks for two separate writes, the synchronous prescaler first.
+            RTC_PRER.write_volatile(ticks - 1);
+            RTC_PRER.write_volatile(PREDIV_A << 16 | (ticks - 1));
+            RTC_ISR.write_volatile(RTC_ISR.read_volatile() & !(1 << 7)); // INIT = 0
+        }
+        // The previous value may still be pending, for a few LSI cycles.
+        for _ in 0..1_000_000 {
+            if RTC_ISR.read_volatile() & (1 << 16) == 0 {
+                break;
+            }
+        }
+        RTC_CALR.write_volatile(calibration);
+        RTC_WPR.write_volatile(0xFF);
+    });
+}
+
+/// Starts the RTC, using `initial_time` only if the calendar was lost, with the LSI at `rate` mHz.
+pub fn initialize_rtc(initial_time: u32, rate: u32) {
     unsafe {
         // 1. Déverrouiller l'accès au domaine Backup (PWR_CR1.DBP = bit 8)
         let cr1 = PWR_CR1.read_volatile();
@@ -54,7 +107,7 @@ pub fn initialize_rtc(initial_time: u32) {
 
         // INITS reste actif après un redémarrage : préserver l'horloge en cours.
         let lost = (RTC_ISR.read_volatile() & (1 << 4)) == 0;
-        if lost || RTC_PRER.read_volatile() != PREDIV_A << 16 | PREDIV_S {
+        if lost {
             let h = to_bcd(((initial_time >> 16) & 0xFF).min(23));
             let m = to_bcd(((initial_time >> 8) & 0xFF).min(59));
             let s = to_bcd((initial_time & 0xFF).min(59));
@@ -62,13 +115,8 @@ pub fn initialize_rtc(initial_time: u32) {
             RTC_ISR.write_volatile(RTC_ISR.read_volatile() | (1 << 7)); // INIT = 1
             while (RTC_ISR.read_volatile() & (1 << 6)) == 0 {} // Attendre INITF
 
-            // The manual asks for two separate writes, the synchronous prescaler first.
-            RTC_PRER.write_volatile(PREDIV_S);
-            RTC_PRER.write_volatile(PREDIV_A << 16 | PREDIV_S);
-            if lost {
-                RTC_TR.write_volatile((h << 16) | (m << 8) | s);
-                RTC_DR.write_volatile(0x0026_2101);
-            }
+            RTC_TR.write_volatile((h << 16) | (m << 8) | s);
+            RTC_DR.write_volatile(0x0026_2101);
 
             RTC_ISR.write_volatile(RTC_ISR.read_volatile() & !(1 << 7)); // INIT = 0
         }
@@ -80,6 +128,7 @@ pub fn initialize_rtc(initial_time: u32) {
         }
         RTC_WPR.write_volatile(0xFF);
     }
+    set_rtc_rate(rate);
 }
 
 /// Renvoie l'heure encodée : (heures << 16) | (minutes << 8) | secondes
@@ -96,7 +145,7 @@ pub fn get_time() -> u32 {
 
 /// Microseconds on the calendar, which goes on in standby.
 pub fn calendar_us() -> u64 {
-    let (fraction, time, date) = unsafe {
+    let (ticks, left, time, date) = unsafe {
         // What was read before standby is still in the shadow registers.
         RTC_WPR.write_volatile(0xCA);
         RTC_WPR.write_volatile(0x53);
@@ -110,7 +159,8 @@ pub fn calendar_us() -> u64 {
         // In this order: SSR holds TR and DR until DR is read.
         let left = RTC_SSR.read_volatile() & 0xFFFF;
         let time = RTC_TR.read_volatile();
-        (PREDIV_S.saturating_sub(left), time, RTC_DR.read_volatile())
+        let ticks = (RTC_PRER.read_volatile() & 0x7FFF) + 1;
+        (ticks, left, time, RTC_DR.read_volatile())
     };
     let seconds = from_bcd(time >> 16 & 0x3F) * 3600
         + from_bcd(time >> 8 & 0x7F) * 60
@@ -122,7 +172,7 @@ pub fn calendar_us() -> u64 {
     );
     let days = days(year, month, day);
     (u64::from(days) * 86_400 + u64::from(seconds)) * 1_000_000
-        + u64::from(fraction) * 1_000_000 / u64::from(PREDIV_S + 1)
+        + u64::from((ticks - 1).saturating_sub(left)) * 1_000_000 / u64::from(ticks)
 }
 
 fn days(year: u32, month: u32, day: u32) -> u32 {

@@ -75,7 +75,10 @@ fn main() -> ! {
         librecalc_abi::setting(librecalc_abi::setting::BRIGHTNESS).unwrap_or(0),
     );
     let _ = initialize_battery();
-    initialize_rtc(librecalc_abi::setting(librecalc_abi::setting::TIME).unwrap_or(0));
+    initialize_rtc(
+        librecalc_abi::setting(librecalc_abi::setting::TIME).unwrap_or(0),
+        usb::clock_rate(),
+    );
     process::init();
     usb::init();
 

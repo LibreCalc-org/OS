@@ -137,6 +137,7 @@ fn main() -> u32 {
     let mut precision_error = false;
     let mut storage = storage::Storage::default();
     let mut clock = clock::Clock::default();
+    let mut wheels = clock::Wheels::default();
     let mut shown = page;
 
     graphite_ui::run(|ui| {
@@ -154,12 +155,16 @@ fn main() -> u32 {
             page = match page {
                 Page::Contributors => Page::About,
                 Page::Precision => Page::Math,
-                Page::Time => Page::System,
+                Page::Time => {
+                    wheels.save();
+                    Page::System
+                }
                 Page::StorageFiles | Page::StorageSlot(_) => Page::Storage,
                 Page::StorageFile => Page::StorageFiles,
                 _ => Page::Main,
             };
             precision_error = false;
+            ui.set_focus(0);
         }
 
         let title = match page {
@@ -181,6 +186,17 @@ fn main() -> u32 {
 
         if page == Page::Clock {
             clock.show(ui, s);
+            return;
+        }
+        if page == Page::Time {
+            let done = wheels.show(ui);
+            if done || ui.leaving() {
+                wheels.save();
+            }
+            if done {
+                page = Page::System;
+                ui.set_focus(0);
+            }
             return;
         }
 
@@ -346,6 +362,7 @@ fn main() -> u32 {
                         .list_row(Icon::Clock, s.t("settings.time"), &time_str)
                         .clicked
                     {
+                        wheels = clock::Wheels::new(cur_h, cur_m);
                         page = Page::Time;
                     }
 
@@ -398,56 +415,6 @@ fn main() -> u32 {
                     }
                 }
 
-                Page::Time => {
-                    let raw_time = librecalc_abi::get_time().unwrap_or(0);
-                    let h = (raw_time >> 16) & 0xFF;
-                    let m = (raw_time >> 8) & 0xFF;
-                    let sec = raw_time & 0xFF;
-                    let full_time = format!("{:02}:{:02}:{:02}", h, m, sec);
-
-                    ui.row()
-                        .background(surface)
-                        .radius(10)
-                        .padding(12, 8)
-                        .align(Align::Center)
-                        .show(|ui| {
-                            ui.text(s.t("settings.current_time"))
-                                .font(Font::BodyStrong)
-                                .grow(1);
-                            ui.text(&full_time).font(Font::BodyStrong).color(accent);
-                        });
-
-                    for buttons in [
-                        [("- 1 h", -60), ("+ 1 h", 60)],
-                        [("- 10 min", -10), ("+ 10 min", 10)],
-                        [("- 1 min", -1), ("+ 1 min", 1)],
-                    ] {
-                        ui.row().gap(6).show(|ui| {
-                            for (label, minutes) in buttons {
-                                ui.column().grow(1).show(|ui| {
-                                    if ui.button(label).clicked {
-                                        let time = ((h * 60 + m) as i32 + minutes)
-                                            .rem_euclid(24 * 60)
-                                            as u32;
-                                        // The minute buttons also start the minute, to set
-                                        // the clock by another one.
-                                        let sec = if minutes % 60 == 0 { sec } else { 0 };
-                                        graphite_ui::shared::saved(librecalc_abi::set_time(
-                                            time / 60,
-                                            time % 60,
-                                            sec,
-                                        ));
-                                    }
-                                });
-                            }
-                        });
-                    }
-
-                    if ui.button(s.t("settings.back")).clicked {
-                        page = Page::System;
-                    }
-                }
-
                 Page::About => {
                     if ui
                         .list_row(
@@ -494,7 +461,7 @@ fn main() -> u32 {
                     }
                 }
 
-                Page::Clock => {}
+                Page::Clock | Page::Time => {}
 
                 Page::Contributors => {
                     for contrib in CONTRIBUTORS {

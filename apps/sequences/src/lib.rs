@@ -40,12 +40,6 @@ enum Dialog {
     End(String, bool),
 }
 
-enum Focused {
-    Choice,
-    Expression,
-    Term,
-}
-
 struct App {
     sequences: Sequences,
     tabs: graphite_ui::Tabs,
@@ -138,48 +132,10 @@ impl App {
             s.t("sequences.graph"),
         ];
         ui.tabs(&labels, &mut self.tabs);
-        let inside = self.tabs.active;
 
         match self.tabs.selected {
-            0 => {
-                let focused = self.list(ui, s, left, right);
-                let hints: &[(&str, &str)] = if !inside {
-                    &[
-                        ("< >", s.t("sequences.switch")),
-                        ("OK", s.t("sequences.open")),
-                        ("Back", s.t("sequences.quit")),
-                    ]
-                } else {
-                    match focused {
-                        Focused::Expression => &[
-                            ("x,n,t", "n"),
-                            ("Toolbox", s.t("sequences.insert")),
-                            ("Back", s.t("sequences.tabs")),
-                        ],
-                        Focused::Term => &[("Back", s.t("sequences.tabs"))],
-                        Focused::Choice => &[
-                            ("< >", s.t("sequences.change")),
-                            ("Back", s.t("sequences.tabs")),
-                        ],
-                    }
-                };
-                ui.hints(hints);
-            }
-            1 => {
-                self.table(ui, s, up);
-                if self.tabs.active {
-                    ui.hints(&[
-                        ("^ v", s.t("sequences.scroll")),
-                        ("Back", s.t("sequences.tabs")),
-                    ]);
-                } else {
-                    ui.hints(&[
-                        ("< >", s.t("sequences.switch")),
-                        ("OK", s.t("sequences.open")),
-                        ("Back", s.t("sequences.quit")),
-                    ]);
-                }
-            }
+            0 => self.list(ui, s, left, right),
+            1 => self.table(ui, s, up),
             _ => self.graph(ui, s, left, right, up),
         }
         self.dialogs(ui, s);
@@ -199,10 +155,10 @@ impl App {
         self.window = None;
     }
 
-    fn list(&mut self, ui: &mut Ui, s: Lang, left: bool, right: bool) -> Focused {
+    fn list(&mut self, ui: &mut Ui, s: Lang, left: bool, right: bool) {
         let (secondary, focus) = (ui.theme.secondary, ui.focus);
         let kinds = s.list("sequences.kinds");
-        let (mut changed, mut focused, mut dialog) = (false, Focused::Choice, None);
+        let (mut changed, mut dialog) = (false, None);
         let mut index = usize::from(!self.tabs.active);
         let sequences = &mut self.sequences;
         ui.column()
@@ -243,7 +199,6 @@ impl App {
                     index += 1;
 
                     if focus == index {
-                        focused = Focused::Expression;
                         if !ui.held(Key::ShiftOn) && ui.take(Key::XNT) {
                             ui.insert("n");
                         } else if !ui.held(Key::ShiftOn) && ui.take(Key::Toolbox) {
@@ -276,9 +231,6 @@ impl App {
                                 definition.initial[term] = text;
                                 changed = true;
                             });
-                        if focus == index {
-                            focused = Focused::Term;
-                        }
                         index += 1;
                         problem(ui, &errors[1 + term]);
                     }
@@ -315,7 +267,6 @@ impl App {
         if let Some(dialog) = dialog {
             self.dialog = dialog;
         }
-        focused
     }
 
     fn none(ui: &mut Ui, s: Lang) {
@@ -401,15 +352,7 @@ impl App {
     fn graph(&mut self, ui: &mut Ui, s: Lang, left: bool, right: bool, up: bool) {
         let defined: Vec<usize> = self.sequences.defined().collect();
         if defined.is_empty() {
-            Self::none(ui, s);
-            return if self.tabs.active {
-                ui.hints(&[("Back", s.t("sequences.tabs"))]);
-            } else {
-                ui.hints(&[
-                    ("< >", s.t("sequences.switch")),
-                    ("Back", s.t("sequences.quit")),
-                ]);
-            };
+            return Self::none(ui, s);
         }
         let (mut q, mut n) = self.trace;
         let mut at = defined.iter().position(|&d| d == q).unwrap_or(0);

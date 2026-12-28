@@ -250,6 +250,7 @@ fn wait(
             (raw, settled) = read_keys();
         }
         crate::power::check_battery();
+        crate::usb::calibrate_clock();
         let (screen_deadline, woke) = screen_deadline(raw != 0);
         if woke {
             // The key that lit the screen up isn't typed.

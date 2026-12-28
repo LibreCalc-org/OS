@@ -1437,6 +1437,9 @@ impl Ui {
             .sum();
         let extra = (content.width - used).max(0);
         let commands = self.commands.len();
+        let first = self.elements[index..self.elements[index].end]
+            .iter()
+            .find_map(|element| element.focusable);
         let outside = if scroll { self.focused.take() } else { None };
         let mut offset = if scroll {
             self.scrolls[slot].shown(self.now).x
@@ -1484,7 +1487,10 @@ impl Ui {
                 let target = turn(target, column);
                 let x = target.x + offset - logical;
                 let (start, end) = (x - content.x, x + target.width - content.x - content.width);
-                wanted += if start < 0 {
+                wanted += if first == Some(self.focus) && end + logical <= 0 {
+                    // Nothing above the first control can take the focus, so show that too.
+                    -logical
+                } else if start < 0 {
                     start
                 } else {
                     end.clamp(0, start)

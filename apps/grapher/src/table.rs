@@ -104,7 +104,6 @@ impl Table {
         if functions.plotted_list().len() > COLUMNS {
             hints.push(("←→", "grapher.columns"));
         }
-        hints.push(("Back", "grapher.back_tabs"));
         hints
     }
 
@@ -150,7 +149,8 @@ impl Table {
                     );
                 }
             });
-        for row in 0..ROWS {
+        // One more fits where the hints are when the table is open.
+        for row in 0..ROWS + usize::from(!inside) {
             let x = self.start + (self.first + row as i64) as f64 * self.step;
             let x = if libm::fabs(x) < 1e-9 * libm::fabs(self.step) {
                 0.0

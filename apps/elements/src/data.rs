@@ -59,7 +59,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-259.16 °C",
         t_ebu: "-252.87 °C",
         density: "0.00008988",
-        e_ea: "72800",
+        e_ea: "72.8 kJ/mol",
         e_i: "1312 kJ/mol",
     },
     Element {
@@ -77,7 +77,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-272.20 °C",
         t_ebu: "-268.93 °C",
         density: "0.0001785",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "2372.3 kJ/mol",
     },
     Element {
@@ -95,7 +95,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "180.50 °C",
         t_ebu: "1342 °C",
         density: "0.534",
-        e_ea: "59600",
+        e_ea: "59.6 kJ/mol",
         e_i: "520.2 kJ/mol",
     },
     Element {
@@ -113,7 +113,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1287 °C",
         t_ebu: "2471 °C",
         density: "1.85",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "899.5 kJ/mol",
     },
     Element {
@@ -131,7 +131,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "2076 °C",
         t_ebu: "3927 °C",
         density: "2.34",
-        e_ea: "26700",
+        e_ea: "26.7 kJ/mol",
         e_i: "800.6 kJ/mol",
     },
     Element {
@@ -149,7 +149,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "3550 °C",
         t_ebu: "4027 °C",
         density: "2.267",
-        e_ea: "121900",
+        e_ea: "121.9 kJ/mol",
         e_i: "1086.5 kJ/mol",
     },
     Element {
@@ -167,7 +167,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-210.00 °C",
         t_ebu: "-195.79 °C",
         density: "0.0012506",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "1402.3 kJ/mol",
     },
     Element {
@@ -185,7 +185,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-218.79 °C",
         t_ebu: "-182.96 °C",
         density: "0.001429",
-        e_ea: "141000",
+        e_ea: "141 kJ/mol",
         e_i: "1313.9 kJ/mol",
     },
     Element {
@@ -203,7 +203,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-219.67 °C",
         t_ebu: "-188.11 °C",
         density: "0.001696",
-        e_ea: "328200",
+        e_ea: "328.2 kJ/mol",
         e_i: "1681.0 kJ/mol",
     },
     Element {
@@ -221,7 +221,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-248.59 °C",
         t_ebu: "-246.05 °C",
         density: "0.0008999",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "2080.7 kJ/mol",
     },
     Element {
@@ -239,7 +239,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "97.79 °C",
         t_ebu: "882.9 °C",
         density: "0.968",
-        e_ea: "52800",
+        e_ea: "52.8 kJ/mol",
         e_i: "495.8 kJ/mol",
     },
     Element {
@@ -257,7 +257,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "650 °C",
         t_ebu: "1091 °C",
         density: "1.738",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "737.7 kJ/mol",
     },
     Element {
@@ -275,7 +275,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "660.32 °C",
         t_ebu: "2470 °C",
         density: "2.70",
-        e_ea: "41800",
+        e_ea: "41.8 kJ/mol",
         e_i: "577.5 kJ/mol",
     },
     Element {
@@ -293,7 +293,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1414 °C",
         t_ebu: "3265 °C",
         density: "2.329",
-        e_ea: "134100",
+        e_ea: "134.1 kJ/mol",
         e_i: "786.5 kJ/mol",
     },
     Element {
@@ -311,7 +311,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "44.15 °C",
         t_ebu: "280.5 °C",
         density: "1.823",
-        e_ea: "72000",
+        e_ea: "72 kJ/mol",
         e_i: "1011.8 kJ/mol",
     },
     Element {
@@ -329,7 +329,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "115.21 °C",
         t_ebu: "444.6 °C",
         density: "2.07",
-        e_ea: "200400",
+        e_ea: "200.4 kJ/mol",
         e_i: "999.6 kJ/mol",
     },
     Element {
@@ -347,7 +347,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-101.5 °C",
         t_ebu: "-34.04 °C",
         density: "0.003214",
-        e_ea: "348600",
+        e_ea: "348.6 kJ/mol",
         e_i: "1251.2 kJ/mol",
     },
     Element {
@@ -365,7 +365,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-189.34 °C",
         t_ebu: "-185.85 °C",
         density: "0.001784",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "1520.6 kJ/mol",
     },
     Element {
@@ -383,7 +383,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "63.5 °C",
         t_ebu: "759 °C",
         density: "0.862",
-        e_ea: "48400",
+        e_ea: "48.4 kJ/mol",
         e_i: "418.8 kJ/mol",
     },
     Element {
@@ -401,7 +401,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "842 °C",
         t_ebu: "1484 °C",
         density: "1.55",
-        e_ea: "2400",
+        e_ea: "2.4 kJ/mol",
         e_i: "589.8 kJ/mol",
     },
     Element {
@@ -419,7 +419,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1541 °C",
         t_ebu: "2836 °C",
         density: "2.985",
-        e_ea: "18100",
+        e_ea: "18.1 kJ/mol",
         e_i: "633.1 kJ/mol",
     },
     Element {
@@ -437,7 +437,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1668 °C",
         t_ebu: "3287 °C",
         density: "4.506",
-        e_ea: "7600",
+        e_ea: "7.6 kJ/mol",
         e_i: "658.8 kJ/mol",
     },
     Element {
@@ -455,7 +455,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1910 °C",
         t_ebu: "3407 °C",
         density: "6.11",
-        e_ea: "50600",
+        e_ea: "50.6 kJ/mol",
         e_i: "650.9 kJ/mol",
     },
     Element {
@@ -473,7 +473,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1907 °C",
         t_ebu: "2671 °C",
         density: "7.19",
-        e_ea: "64300",
+        e_ea: "64.3 kJ/mol",
         e_i: "652.9 kJ/mol",
     },
     Element {
@@ -491,7 +491,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1246 °C",
         t_ebu: "2061 °C",
         density: "7.21",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "717.3 kJ/mol",
     },
     Element {
@@ -509,7 +509,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1538 °C",
         t_ebu: "2862 °C",
         density: "7.874",
-        e_ea: "14600",
+        e_ea: "14.6 kJ/mol",
         e_i: "762.5 kJ/mol",
     },
     Element {
@@ -527,7 +527,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1495 °C",
         t_ebu: "2927 °C",
         density: "8.90",
-        e_ea: "63900",
+        e_ea: "63.9 kJ/mol",
         e_i: "760.4 kJ/mol",
     },
     Element {
@@ -545,7 +545,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1455 °C",
         t_ebu: "2730 °C",
         density: "8.908",
-        e_ea: "111500",
+        e_ea: "111.5 kJ/mol",
         e_i: "737.1 kJ/mol",
     },
     Element {
@@ -563,7 +563,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1084.62 °C",
         t_ebu: "2562 °C",
         density: "8.96",
-        e_ea: "119200",
+        e_ea: "119.2 kJ/mol",
         e_i: "745.5 kJ/mol",
     },
     Element {
@@ -581,7 +581,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "419.53 °C",
         t_ebu: "907 °C",
         density: "7.14",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "906.4 kJ/mol",
     },
     Element {
@@ -599,7 +599,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "29.76 °C",
         t_ebu: "2400 °C",
         density: "5.91",
-        e_ea: "29060",
+        e_ea: "29.06 kJ/mol",
         e_i: "578.8 kJ/mol",
     },
     Element {
@@ -617,7 +617,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "938.25 °C",
         t_ebu: "2833 °C",
         density: "5.323",
-        e_ea: "118900",
+        e_ea: "118.9 kJ/mol",
         e_i: "762.0 kJ/mol",
     },
     Element {
@@ -635,7 +635,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "817 °C",
         t_ebu: "614 °C",
         density: "5.727",
-        e_ea: "78500",
+        e_ea: "78.5 kJ/mol",
         e_i: "947.0 kJ/mol",
     },
     Element {
@@ -653,7 +653,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "221 °C",
         t_ebu: "685 °C",
         density: "4.81",
-        e_ea: "195000",
+        e_ea: "195 kJ/mol",
         e_i: "941.0 kJ/mol",
     },
     Element {
@@ -671,7 +671,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-7.2 °C",
         t_ebu: "58.8 °C",
         density: "3.1028",
-        e_ea: "324600",
+        e_ea: "324.6 kJ/mol",
         e_i: "1139.9 kJ/mol",
     },
     Element {
@@ -689,7 +689,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-157.37 °C",
         t_ebu: "-153.41 °C",
         density: "0.003749",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "1350.8 kJ/mol",
     },
     Element {
@@ -707,7 +707,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "39.30 °C",
         t_ebu: "688 °C",
         density: "1.532",
-        e_ea: "46900",
+        e_ea: "46.9 kJ/mol",
         e_i: "403.0 kJ/mol",
     },
     Element {
@@ -725,7 +725,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "777 °C",
         t_ebu: "1377 °C",
         density: "2.64",
-        e_ea: "4600",
+        e_ea: "4.6 kJ/mol",
         e_i: "549.5 kJ/mol",
     },
     Element {
@@ -743,7 +743,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1526 °C",
         t_ebu: "2930 °C",
         density: "4.472",
-        e_ea: "29600",
+        e_ea: "29.6 kJ/mol",
         e_i: "600.0 kJ/mol",
     },
     Element {
@@ -761,7 +761,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1855 °C",
         t_ebu: "4377 °C",
         density: "6.52",
-        e_ea: "41800",
+        e_ea: "41.8 kJ/mol",
         e_i: "640.1 kJ/mol",
     },
     Element {
@@ -779,7 +779,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "2477 °C",
         t_ebu: "4744 °C",
         density: "8.57",
-        e_ea: "88500",
+        e_ea: "88.5 kJ/mol",
         e_i: "652.1 kJ/mol",
     },
     Element {
@@ -797,7 +797,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "2623 °C",
         t_ebu: "4639 °C",
         density: "10.28",
-        e_ea: "72100",
+        e_ea: "72.1 kJ/mol",
         e_i: "684.3 kJ/mol",
     },
     Element {
@@ -815,7 +815,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "2157 °C",
         t_ebu: "4265 °C",
         density: "11.5",
-        e_ea: "53000",
+        e_ea: "53 kJ/mol",
         e_i: "686.9 kJ/mol",
     },
     Element {
@@ -833,7 +833,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "2334 °C",
         t_ebu: "4150 °C",
         density: "12.45",
-        e_ea: "101000",
+        e_ea: "101 kJ/mol",
         e_i: "710.2 kJ/mol",
     },
     Element {
@@ -851,7 +851,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1964 °C",
         t_ebu: "3695 °C",
         density: "12.41",
-        e_ea: "110300",
+        e_ea: "110.3 kJ/mol",
         e_i: "719.7 kJ/mol",
     },
     Element {
@@ -869,7 +869,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1554.9 °C",
         t_ebu: "2963 °C",
         density: "12.023",
-        e_ea: "54200",
+        e_ea: "54.2 kJ/mol",
         e_i: "804.4 kJ/mol",
     },
     Element {
@@ -887,7 +887,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "961.78 °C",
         t_ebu: "2162 °C",
         density: "10.49",
-        e_ea: "125800",
+        e_ea: "125.8 kJ/mol",
         e_i: "731.0 kJ/mol",
     },
     Element {
@@ -905,7 +905,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "321.07 °C",
         t_ebu: "767 °C",
         density: "8.65",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "867.8 kJ/mol",
     },
     Element {
@@ -923,7 +923,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "156.60 °C",
         t_ebu: "2072 °C",
         density: "7.31",
-        e_ea: "37000",
+        e_ea: "37 kJ/mol",
         e_i: "558.3 kJ/mol",
     },
     Element {
@@ -941,7 +941,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "231.93 °C",
         t_ebu: "2602 °C",
         density: "7.287",
-        e_ea: "107300",
+        e_ea: "107.3 kJ/mol",
         e_i: "708.6 kJ/mol",
     },
     Element {
@@ -959,7 +959,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "630.63 °C",
         t_ebu: "1587 °C",
         density: "6.697",
-        e_ea: "101100",
+        e_ea: "101.1 kJ/mol",
         e_i: "834.0 kJ/mol",
     },
     Element {
@@ -977,7 +977,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "449.51 °C",
         t_ebu: "988 °C",
         density: "6.24",
-        e_ea: "190200",
+        e_ea: "190.2 kJ/mol",
         e_i: "869.3 kJ/mol",
     },
     Element {
@@ -995,7 +995,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "113.7 °C",
         t_ebu: "184.3 °C",
         density: "4.933",
-        e_ea: "295200",
+        e_ea: "295.2 kJ/mol",
         e_i: "1008.4 kJ/mol",
     },
     Element {
@@ -1013,7 +1013,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-111.75 °C",
         t_ebu: "-108.10 °C",
         density: "0.005894",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "1170.4 kJ/mol",
     },
     Element {
@@ -1031,7 +1031,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "28.44 °C",
         t_ebu: "671 °C",
         density: "1.93",
-        e_ea: "45500",
+        e_ea: "45.5 kJ/mol",
         e_i: "375.7 kJ/mol",
     },
     Element {
@@ -1049,7 +1049,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "727 °C",
         t_ebu: "1845 °C",
         density: "3.51",
-        e_ea: "14000",
+        e_ea: "14 kJ/mol",
         e_i: "502.9 kJ/mol",
     },
     Element {
@@ -1067,7 +1067,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "920 °C",
         t_ebu: "3464 °C",
         density: "6.162",
-        e_ea: "53800",
+        e_ea: "53.8 kJ/mol",
         e_i: "538.1 kJ/mol",
     },
     Element {
@@ -1085,7 +1085,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "795 °C",
         t_ebu: "3443 °C",
         density: "6.770",
-        e_ea: "57900",
+        e_ea: "57.9 kJ/mol",
         e_i: "534.4 kJ/mol",
     },
     Element {
@@ -1103,7 +1103,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "935 °C",
         t_ebu: "3520 °C",
         density: "6.77",
-        e_ea: "10500",
+        e_ea: "10.5 kJ/mol",
         e_i: "527.0 kJ/mol",
     },
     Element {
@@ -1121,7 +1121,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1024 °C",
         t_ebu: "3074 °C",
         density: "7.01",
-        e_ea: "9400",
+        e_ea: "9.4 kJ/mol",
         e_i: "533.1 kJ/mol",
     },
     Element {
@@ -1139,7 +1139,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1042 °C",
         t_ebu: "3000 °C",
         density: "7.26",
-        e_ea: "12500",
+        e_ea: "12.5 kJ/mol",
         e_i: "540.0 kJ/mol",
     },
     Element {
@@ -1157,7 +1157,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1072 °C",
         t_ebu: "1794 °C",
         density: "7.52",
-        e_ea: "15600",
+        e_ea: "15.6 kJ/mol",
         e_i: "544.5 kJ/mol",
     },
     Element {
@@ -1175,7 +1175,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "826 °C",
         t_ebu: "1529 °C",
         density: "5.244",
-        e_ea: "11200",
+        e_ea: "11.2 kJ/mol",
         e_i: "547.1 kJ/mol",
     },
     Element {
@@ -1193,7 +1193,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1312 °C",
         t_ebu: "3273 °C",
         density: "7.90",
-        e_ea: "13200",
+        e_ea: "13.2 kJ/mol",
         e_i: "593.4 kJ/mol",
     },
     Element {
@@ -1211,7 +1211,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1356 °C",
         t_ebu: "3230 °C",
         density: "8.23",
-        e_ea: "12700",
+        e_ea: "12.7 kJ/mol",
         e_i: "565.8 kJ/mol",
     },
     Element {
@@ -1229,7 +1229,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1407 °C",
         t_ebu: "2562 °C",
         density: "8.540",
-        e_ea: "34000",
+        e_ea: "34 kJ/mol",
         e_i: "573.0 kJ/mol",
     },
     Element {
@@ -1247,7 +1247,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1461 °C",
         t_ebu: "2720 °C",
         density: "8.79",
-        e_ea: "32600",
+        e_ea: "32.6 kJ/mol",
         e_i: "581.0 kJ/mol",
     },
     Element {
@@ -1265,7 +1265,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1529 °C",
         t_ebu: "2868 °C",
         density: "9.066",
-        e_ea: "30100",
+        e_ea: "30.1 kJ/mol",
         e_i: "589.3 kJ/mol",
     },
     Element {
@@ -1283,7 +1283,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1545 °C",
         t_ebu: "1950 °C",
         density: "9.32",
-        e_ea: "99300",
+        e_ea: "99.3 kJ/mol",
         e_i: "596.7 kJ/mol",
     },
     Element {
@@ -1301,7 +1301,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "824 °C",
         t_ebu: "1196 °C",
         density: "6.90",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "603.4 kJ/mol",
     },
     Element {
@@ -1319,7 +1319,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1652 °C",
         t_ebu: "3402 °C",
         density: "9.841",
-        e_ea: "23000",
+        e_ea: "23 kJ/mol",
         e_i: "523.5 kJ/mol",
     },
     Element {
@@ -1337,7 +1337,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "2233 °C",
         t_ebu: "4603 °C",
         density: "13.31",
-        e_ea: "17200",
+        e_ea: "17.2 kJ/mol",
         e_i: "658.5 kJ/mol",
     },
     Element {
@@ -1355,7 +1355,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "3017 °C",
         t_ebu: "5458 °C",
         density: "16.69",
-        e_ea: "31000",
+        e_ea: "31 kJ/mol",
         e_i: "761.0 kJ/mol",
     },
     Element {
@@ -1373,7 +1373,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "3422 °C",
         t_ebu: "5555 °C",
         density: "19.25",
-        e_ea: "78800",
+        e_ea: "78.8 kJ/mol",
         e_i: "770.0 kJ/mol",
     },
     Element {
@@ -1391,7 +1391,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "3186 °C",
         t_ebu: "5596 °C",
         density: "21.02",
-        e_ea: "5800",
+        e_ea: "5.8 kJ/mol",
         e_i: "760.0 kJ/mol",
     },
     Element {
@@ -1409,7 +1409,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "3033 °C",
         t_ebu: "5012 °C",
         density: "22.59",
-        e_ea: "104000",
+        e_ea: "104 kJ/mol",
         e_i: "840.0 kJ/mol",
     },
     Element {
@@ -1427,7 +1427,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "2446 °C",
         t_ebu: "4428 °C",
         density: "22.56",
-        e_ea: "150900",
+        e_ea: "150.9 kJ/mol",
         e_i: "880.0 kJ/mol",
     },
     Element {
@@ -1445,7 +1445,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1768.3 °C",
         t_ebu: "3825 °C",
         density: "21.45",
-        e_ea: "205000",
+        e_ea: "205 kJ/mol",
         e_i: "870.0 kJ/mol",
     },
     Element {
@@ -1463,7 +1463,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1064.18 °C",
         t_ebu: "2856 °C",
         density: "19.30",
-        e_ea: "222700",
+        e_ea: "222.7 kJ/mol",
         e_i: "890.1 kJ/mol",
     },
     Element {
@@ -1481,7 +1481,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-38.83 °C",
         t_ebu: "356.73 °C",
         density: "13.534",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "1007.1 kJ/mol",
     },
     Element {
@@ -1499,7 +1499,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "304 °C",
         t_ebu: "1473 °C",
         density: "11.85",
-        e_ea: "30880",
+        e_ea: "30.88 kJ/mol",
         e_i: "589.4 kJ/mol",
     },
     Element {
@@ -1517,7 +1517,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "327.46 °C",
         t_ebu: "1749 °C",
         density: "11.34",
-        e_ea: "34400",
+        e_ea: "34.4 kJ/mol",
         e_i: "715.6 kJ/mol",
     },
     Element {
@@ -1535,7 +1535,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "271.5 °C",
         t_ebu: "1564 °C",
         density: "9.78",
-        e_ea: "90900",
+        e_ea: "90.9 kJ/mol",
         e_i: "703.0 kJ/mol",
     },
     Element {
@@ -1553,7 +1553,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "254 °C",
         t_ebu: "962 °C",
         density: "9.196",
-        e_ea: "136000",
+        e_ea: "136 kJ/mol",
         e_i: "812.1 kJ/mol",
     },
     Element {
@@ -1571,7 +1571,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "302 °C",
         t_ebu: "337 °C",
         density: "6.35",
-        e_ea: "233000",
+        e_ea: "233 kJ/mol",
         e_i: "899.0 kJ/mol",
     },
     Element {
@@ -1589,7 +1589,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-71 °C",
         t_ebu: "-61.7 °C",
         density: "0.00973",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "1037.0 kJ/mol",
     },
     Element {
@@ -1607,7 +1607,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "27 °C",
         t_ebu: "677 °C",
         density: "2.48",
-        e_ea: "46900",
+        e_ea: "46.9 kJ/mol",
         e_i: "393.0 kJ/mol",
     },
     Element {
@@ -1625,7 +1625,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "700 °C",
         t_ebu: "1737 °C",
         density: "5.5",
-        e_ea: "9600",
+        e_ea: "9.6 kJ/mol",
         e_i: "509.3 kJ/mol",
     },
     Element {
@@ -1643,7 +1643,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1050 °C",
         t_ebu: "3200 °C",
         density: "10.07",
-        e_ea: "33800",
+        e_ea: "33.8 kJ/mol",
         e_i: "499.0 kJ/mol",
     },
     Element {
@@ -1661,7 +1661,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1750 °C",
         t_ebu: "4788 °C",
         density: "11.72",
-        e_ea: "58600",
+        e_ea: "58.6 kJ/mol",
         e_i: "587.0 kJ/mol",
     },
     Element {
@@ -1679,7 +1679,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1568 °C",
         t_ebu: "4027 °C",
         density: "15.37",
-        e_ea: "53000",
+        e_ea: "53 kJ/mol",
         e_i: "568.0 kJ/mol",
     },
     Element {
@@ -1697,7 +1697,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1132.2 °C",
         t_ebu: "4131 °C",
         density: "19.1",
-        e_ea: "30400",
+        e_ea: "30.4 kJ/mol",
         e_i: "597.6 kJ/mol",
     },
     Element {
@@ -1715,7 +1715,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "644 °C",
         t_ebu: "3902 °C",
         density: "20.45",
-        e_ea: "45800",
+        e_ea: "45.8 kJ/mol",
         e_i: "604.5 kJ/mol",
     },
     Element {
@@ -1733,7 +1733,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "639.4 °C",
         t_ebu: "3228 °C",
         density: "19.85",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "584.7 kJ/mol",
     },
     Element {
@@ -1751,7 +1751,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1176 °C",
         t_ebu: "2607 °C",
         density: "13.67",
-        e_ea: "9900",
+        e_ea: "9.9 kJ/mol",
         e_i: "578.0 kJ/mol",
     },
     Element {
@@ -1769,7 +1769,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1340 °C",
         t_ebu: "3110 °C",
         density: "13.51",
-        e_ea: "27200",
+        e_ea: "27.2 kJ/mol",
         e_i: "581.0 kJ/mol",
     },
     Element {
@@ -1787,7 +1787,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "986 °C",
         t_ebu: "2627 °C",
         density: "14.78",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "601.0 kJ/mol",
     },
     Element {
@@ -1805,7 +1805,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "900 °C",
         t_ebu: "1470 °C",
         density: "15.1",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "608.0 kJ/mol",
     },
     Element {
@@ -1823,7 +1823,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "860 °C",
         t_ebu: "996 °C",
         density: "8.84",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "619.0 kJ/mol",
     },
     Element {
@@ -1841,7 +1841,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1527 °C",
         t_ebu: "—",
         density: "9.7",
-        e_ea: "33800",
+        e_ea: "33.8 kJ/mol",
         e_i: "627.0 kJ/mol",
     },
     Element {
@@ -1859,7 +1859,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "827 °C",
         t_ebu: "—",
         density: "10.3",
-        e_ea: "93900",
+        e_ea: "93.9 kJ/mol",
         e_i: "635.0 kJ/mol",
     },
     Element {
@@ -1877,7 +1877,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "827 °C",
         t_ebu: "—",
         density: "9.9",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "642.0 kJ/mol",
     },
     Element {
@@ -1895,7 +1895,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "1627 °C",
         t_ebu: "—",
         density: "14.4",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "470.0 kJ/mol",
     },
     Element {
@@ -2039,7 +2039,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "—",
         t_ebu: "—",
         density: "28.7",
-        e_ea: "151000",
+        e_ea: "151 kJ/mol",
         e_i: "1020.0 kJ/mol",
     },
     Element {
@@ -2057,7 +2057,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "10 °C",
         t_ebu: "67 °C",
         density: "14.0",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "1155.0 kJ/mol",
     },
     Element {
@@ -2075,7 +2075,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "430 °C",
         t_ebu: "1130 °C",
         density: "16.0",
-        e_ea: "66600",
+        e_ea: "66.6 kJ/mol",
         e_i: "704.9 kJ/mol",
     },
     Element {
@@ -2093,7 +2093,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "-73 °C",
         t_ebu: "107 °C",
         density: "9.928",
-        e_ea: "≤ 0",
+        e_ea: "≤ 0 kJ/mol",
         e_i: "832.2 kJ/mol",
     },
     Element {
@@ -2111,7 +2111,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "400 °C",
         t_ebu: "1100 °C",
         density: "13.5",
-        e_ea: "35300",
+        e_ea: "35.3 kJ/mol",
         e_i: "538.4 kJ/mol",
     },
     Element {
@@ -2129,7 +2129,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "435 °C",
         t_ebu: "812 °C",
         density: "12.9",
-        e_ea: "74900",
+        e_ea: "74.9 kJ/mol",
         e_i: "663.9 kJ/mol",
     },
     Element {
@@ -2147,7 +2147,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "450 °C",
         t_ebu: "610 °C",
         density: "7.17",
-        e_ea: "165900",
+        e_ea: "165.9 kJ/mol",
         e_i: "742.9 kJ/mol",
     },
     Element {
@@ -2165,7 +2165,7 @@ pub const ELEMENTS: [Element; 118] = [
         t_fus: "52 °C",
         t_ebu: "177 °C",
         density: "7.2",
-        e_ea: "5400",
+        e_ea: "5.4 kJ/mol",
         e_i: "860.1 kJ/mol",
     },
 ];

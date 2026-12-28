@@ -505,18 +505,6 @@ fn main() -> u32 {
                         }
                     }
                 });
-                let hints: &[(&str, &str)] = if on_type {
-                    &[
-                        ("< >", s.t("probability.change")),
-                        ("Back", s.t("probability.back")),
-                    ]
-                } else {
-                    &[
-                        ("^", s.t("probability.type")),
-                        ("Back", s.t("probability.back")),
-                    ]
-                };
-                ui.hints(hints);
                 if menu {
                     ui.menu(s.t("probability.calculate"), s.list("probability.kinds"))
                         .on_change(|picked| {

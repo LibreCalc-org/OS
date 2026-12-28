@@ -492,4 +492,14 @@ pub mod color {
     pub const ROSE_500: u16 = rgb(0xF43F5E);
     pub const ROSE_800: u16 = rgb(0x9F1239);
     pub const RED_500: u16 = rgb(0xEF4444);
+    pub const ROSE_700: u16 = rgb(0xBE123C);
+    pub const ORANGE_700: u16 = rgb(0xC2410C);
+    pub const YELLOW_700: u16 = rgb(0xA16207);
+    pub const GREEN_700: u16 = rgb(0x15803D);
+    pub const TEAL_700: u16 = rgb(0x0F766E);
+    pub const SKY_700: u16 = rgb(0x0369A1);
+    pub const INDIGO_700: u16 = rgb(0x4338CA);
+    pub const VIOLET_700: u16 = rgb(0x6D28D9);
+    pub const FUCHSIA_700: u16 = rgb(0xA21CAF);
+    pub const PINK_700: u16 = rgb(0xBE185D);
 }
