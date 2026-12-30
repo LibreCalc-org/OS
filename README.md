@@ -1,4 +1,6 @@
-# LibreCalc
+![thumbnail](/thumb.png)
+
+<center><h1>LibreCalc</h1></center>
 
 LibreCalc is an independent operating system project for the
 NumWorks N0120 calculator.
