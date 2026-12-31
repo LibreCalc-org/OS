@@ -4,6 +4,7 @@ use cortex_m::{
     interrupt::Mutex,
     peripheral::{DCB, FPU, SCB, SYST},
 };
+use cortex_m_rt::ExceptionFrame;
 use librecalc_abi::{AppHeader, Error, ExternalAppHeader, app::APP_MAGIC};
 use n0120_hardware::NWA_RAM;
 
@@ -275,6 +276,7 @@ fn restore(process: &mut Process, id: u32, result: Result<u32, Error>) -> usize 
     unsafe { core::ptr::copy_nonoverlapping(globals, GLOBALS as *mut u8, PAGE_SIZE) };
     let _ = memory::free(id, process.globals);
     (process.state, process.globals) = (State::Running, 0);
+    memory::set_trap(crate::epsilon::trap(process.app.address()));
     memory::map_pages(id);
     let (status, value) = match result {
         Ok(code) => (0, code),
@@ -303,15 +305,19 @@ fn create(processes: &mut Processes, app: App, parent: Option<u32>) -> Result<us
     take_globals(id)?;
     let (stack, files) = match app {
         App::Native(_) => {
-            let external = NWA_RAM.start as usize..NWA_RAM.end as usize;
+            let external = memory::EXTERNAL_RAM;
             let stack = memory::alloc_stack(id, STACK_SIZE, external)
                 .or_else(|_| memory::alloc_stack(id, STACK_SIZE, 0..0));
             (stack, Ok(0))
         }
         App::External(external) => {
-            let ram = NWA_RAM.start as usize..NWA_RAM.end as usize;
-            let files = memory::alloc_at(id, ram)
-                .and_then(|_| epsilon_storage::prepare(id, crate::external_apps::region(external)));
+            let ram = crate::epsilon::userland_of(external.address())
+                .map_or(NWA_RAM.start as usize..NWA_RAM.end as usize, |userland| {
+                    userland.ram
+                });
+            let files = memory::alloc_at(id, ram.clone()).and_then(|_| {
+                epsilon_storage::prepare(id, crate::external_apps::region(external), ram)
+            });
             let excluded = epsilon_storage::N0110_RAM;
             (memory::alloc_stack(id, STACK_SIZE, excluded), files)
         }
@@ -323,7 +329,12 @@ fn create(processes: &mut Processes, app: App, parent: Option<u32>) -> Result<us
     let registers = stack_ptr as *mut u32;
     unsafe {
         registers.add(8).write(0xFFFF_FFFD); // EXC_RETURN: thread mode, its own stack
-        registers.add(9 + 6).write(app.entry() & !1); // PC
+        let (pc, r12) = match crate::epsilon::userland_of(app.address()) {
+            Some(_) => crate::epsilon::start(app.entry()),
+            None => (app.entry() & !1, 0),
+        };
+        registers.add(9 + 4).write(r12);
+        registers.add(9 + 6).write(pc);
         registers.add(9 + 7).write(1 << 24); // xPSR: Thumb
     }
     processes[slot] = Some(Process {
@@ -334,6 +345,7 @@ fn create(processes: &mut Processes, app: App, parent: Option<u32>) -> Result<us
         globals: 0,
         files,
     });
+    memory::set_trap(crate::epsilon::trap(app.address()));
     memory::map_pages(id);
     Ok(stack_ptr)
 }
@@ -357,13 +369,17 @@ unsafe extern "C" fn fault_entry() {
         "and r0, lr, #0xC",
         "cmp r0, #0xC",
         "bne {kernel}",
+        "push {{r0, lr}}",
         "bl {fault}",
+        "pop {{r1, lr}}",
+        "cbz r0, 1f",
         // Continue the app that gets the screen, like svc.rs after a switch.
         "ldmia r0!, {{r4-r11, lr}}",
         "tst lr, #0x10",
         "it eq",
         "vldmiaeq r0!, {{s16-s31}}",
         "msr PSP, r0",
+        "1:",
         "bx lr",
         ".global BusFault",
         ".thumb_set BusFault, MemoryManagement",
@@ -416,13 +432,27 @@ extern "C" fn tick() -> usize {
     }
 }
 
+/// Returns 0 to go on with the app, and otherwise the stack pointer of the next one.
 extern "C" fn fault() -> usize {
     let scb = unsafe { &*SCB::PTR };
-    unsafe { scb.cfsr.write(scb.cfsr.read()) };
+    let cfsr = scb.cfsr.read();
+    unsafe { scb.cfsr.write(cfsr) };
+    let (id, process) = current().expect("app fault without a process");
+    if draws_text(id, process.app.address(), cfsr) {
+        return 0;
+    }
     // An SVC whose registers didn't fit on the stack must not run for the next app.
     unsafe { scb.shcsr.modify(|bits| bits & !(1 << 15)) };
     // DFSR, which a BKPT sets.
     unsafe { (0xE000_ED30 as *mut u32).write_volatile(u32::MAX) };
-    let (id, _) = current().expect("app fault without a process");
     exit(id, Err(Error::EFAULT))
+}
+
+/// Whether the fault was an Epsilon app's call to draw text (kernel/src/epsilon.rs).
+fn draws_text(owner: u32, app: u32, cfsr: u32) -> bool {
+    const INSTRUCTION_ACCESS: u32 = 1;
+    let psp = cortex_m::register::psp::read() as usize;
+    cfsr == INSTRUCTION_ACCESS
+        && memory::owns(owner, psp, size_of::<ExceptionFrame>())
+        && crate::epsilon::redirect(app, unsafe { &mut *(psp as *mut ExceptionFrame) })
 }

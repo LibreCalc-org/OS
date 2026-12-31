@@ -1,4 +1,7 @@
-use core::{cell::RefCell, ops::Range};
+use core::{
+    cell::{Cell, RefCell},
+    ops::Range,
+};
 use cortex_m::{interrupt::Mutex, peripheral::MPU};
 use librecalc_abi::Error;
 use n0120_hardware::{
@@ -20,7 +23,10 @@ pub const PAGE_COUNT: usize = (n0120_hardware::AXI_SRAM_SIZE + n0120_hardware::D
     / PAGE_SIZE;
 pub const APP_REGION_COUNT: usize = PAGE_COUNT / 8;
 
-pub const NWA_FS: Range<usize> = 0x2400_8000..0x2401_3000;
+/// Below the RAM that Epsilon's apps are linked for (kernel/src/epsilon.rs).
+pub const NWA_FS: Range<usize> = 0x2400_4000..0x2400_F000;
+/// The RAM external apps are linked for: Epsilon's start as low as 0x240117b4.
+pub const EXTERNAL_RAM: Range<usize> = 0x2401_1000..NWA_RAM.end as usize;
 
 pub const APP_RAM: [Range<usize>; 4] = [
     AXI_SRAM.start as usize..AXI_SRAM.end as usize,
@@ -40,6 +46,17 @@ fn with_memory<R>(operation: impl FnOnce(&mut Memory) -> R) -> R {
         operation(memory.as_mut().expect("memory not initialized"))
     })
 }
+
+const XN: u32 = 1 << 28;
+const READ_WRITE: u32 = 0b011 << 24;
+const READ_ONLY: u32 = 0b110 << 24;
+const WRITE_BACK: u32 = 0b001 << 19 | 1 << 17 | 1 << 16;
+const WRITE_THROUGH: u32 = 1 << 17;
+const fn size(bytes: u32) -> u32 {
+    (bytes.trailing_zeros() - 1) << 1 | 1
+}
+const APP_REGION: u32 = READ_WRITE | XN | WRITE_BACK | (0xFF << 8) | size(32 * 1024);
+const FLASH_REGION: u32 = 1;
 
 pub fn init() {
     assert_eq!(
@@ -68,15 +85,6 @@ pub fn init() {
         });
     });
 
-    const XN: u32 = 1 << 28;
-    const READ_WRITE: u32 = 0b011 << 24;
-    const READ_ONLY: u32 = 0b110 << 24;
-    const WRITE_BACK: u32 = 0b001 << 19 | 1 << 17 | 1 << 16;
-    const WRITE_THROUGH: u32 = 1 << 17;
-    const fn size(bytes: u32) -> u32 {
-        (bytes.trailing_zeros() - 1) << 1 | 1
-    }
-
     let mpu = unsafe { &*MPU::PTR };
     assert_eq!(mpu._type.read() >> 8 & 0xFF, 16, "expected 16 MPU regions");
     cortex_m::asm::dsb();
@@ -86,16 +94,16 @@ pub fn init() {
             mpu.rnr.write(number);
             mpu.rasr.write(0);
         }
-        for (number, start) in (1..).zip(app_regions()) {
-            mpu.rnr.write(number);
-            mpu.rbar.write(start as u32);
-            mpu.rasr
-                .write(READ_WRITE | XN | WRITE_BACK | (0xFF << 8) | size(32 * 1024));
-        }
-        mpu.rnr.write(APP_REGION_COUNT as u32 + 1);
+        // Below the app regions, so that one of them can override it with a trap.
+        mpu.rnr.write(FLASH_REGION);
         mpu.rbar.write(EXTERNAL_FLASH_START);
         mpu.rasr
             .write(READ_ONLY | WRITE_THROUGH | size(EXTERNAL_FLASH_END - EXTERNAL_FLASH_START));
+        for (number, start) in (FLASH_REGION + 1..).zip(app_regions()) {
+            mpu.rnr.write(number);
+            mpu.rbar.write(start as u32);
+            mpu.rasr.write(APP_REGION);
+        }
         mpu.ctrl.write(5);
     }
     cortex_m::asm::dsb();
@@ -108,17 +116,36 @@ pub fn app_regions() -> impl Iterator<Item = usize> {
         .flat_map(|region| region.clone().step_by(8 * PAGE_SIZE))
 }
 
+/// An address that must fault when the running app jumps to it.
+static TRAP: Mutex<Cell<Option<u32>>> = Mutex::new(Cell::new(None));
+
+pub fn set_trap(address: Option<u32>) {
+    cortex_m::interrupt::free(|cs| TRAP.borrow(cs).set(address));
+}
+
+/// Gives the MPU `owner`'s pages, and sets the trap in a region the owner has no pages in.
 pub fn map_pages(owner: u32) {
+    let mut trap = cortex_m::interrupt::free(|cs| TRAP.borrow(cs).get());
     let mpu = unsafe { &*MPU::PTR };
     cortex_m::asm::dsb();
     with_memory(|memory| unsafe {
         mpu.ctrl.write(0);
-        for (number, start) in (1..).zip(app_regions()) {
+        for (number, start) in (FLASH_REGION + 1..).zip(app_regions()) {
             let hidden = (0..8)
                 .filter(|page| !owned(memory, owner, start + page * PAGE_SIZE))
                 .fold(0, |mask, page| mask | 1 << page);
             mpu.rnr.write(number);
-            mpu.rasr.write(mpu.rasr.read() & !(0xFF << 8) | hidden << 8);
+            match trap.filter(|_| hidden == 0xFF) {
+                Some(address) => {
+                    mpu.rbar.write(address & !31);
+                    mpu.rasr.write(XN | size(32));
+                    trap = None;
+                }
+                None => {
+                    mpu.rbar.write(start as u32);
+                    mpu.rasr.write(APP_REGION & !(0xFF << 8) | hidden << 8);
+                }
+            }
         }
         mpu.ctrl.write(5);
     });
@@ -150,8 +177,8 @@ pub fn alloc_fs(owner: u32) -> Result<usize, Error> {
 
 pub fn alloc(owner: u32, size: usize, heap: bool) -> Result<usize, Error> {
     // Keeps the external apps' fixed RAM free while there is room elsewhere.
-    let external = NWA_RAM.start as usize..NWA_RAM.end as usize;
-    alloc_outside(owner, size, heap, external).or_else(|_| alloc_outside(owner, size, heap, 0..0))
+    alloc_outside(owner, size, heap, EXTERNAL_RAM)
+        .or_else(|_| alloc_outside(owner, size, heap, 0..0))
 }
 
 fn alloc_outside(

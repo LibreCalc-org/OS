@@ -19,6 +19,7 @@ ASSERT(SIZEOF(.eps_userland) == 48, "invalid Epsilon userland header");
 PROVIDE(__boot_app = 0);
 PROVIDE(__apps_start = 0);
 PROVIDE(__apps_end = 0);
+PROVIDE(__epsilon_table = 0);
 
 /* Leave one aligned KiB for the STM32H725 vector table. */
 _stext = ORIGIN(FLASH) + 0x400;

@@ -62,7 +62,7 @@ static FLASH_USERLAND_HEADER: UserlandHeader = UserlandHeader {
 
 const _: () = assert!(SIZE + 24 <= memory::NWA_FS.end - memory::NWA_FS.start);
 
-pub fn prepare(owner: u32, flash: Range<u32>) -> Result<usize, Error> {
+pub fn prepare(owner: u32, flash: Range<u32>, ram: Range<usize>) -> Result<usize, Error> {
     let files = memory::alloc_fs(owner)?;
     fill(unsafe { core::slice::from_raw_parts_mut(files as *mut u8, SIZE + 8) });
     unsafe { ((files + SIZE + 20) as *mut u32).write_volatile(SIZE as u32) };
@@ -81,8 +81,8 @@ pub fn prepare(owner: u32, flash: Range<u32>) -> Result<usize, Error> {
         SIZE as u32,
         flash.start,
         flash.end,
-        NWA_RAM.start,
-        NWA_RAM.end,
+        ram.start as u32,
+        ram.end as u32,
         name.start as u32,
         name.end as u32,
         USERLAND_MAGIC,

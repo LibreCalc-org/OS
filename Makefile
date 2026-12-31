@@ -68,7 +68,7 @@ sdk: eadk kernel
 	git describe --tags --always --dirty > $(BUILD)/librecalc-sdk/VERSION
 	tar -czf $(BUILD)/librecalc-sdk.tar.gz -C $(BUILD) librecalc-sdk
 
-kernel: | $(BUILD)
+kernel: eadk | $(BUILD)
 	cargo build --release --package graphite-ui-library
 	cargo build --release $(addprefix --package librecalc-,$(APPS))
 	cargo build --release --package librecalc-kernel
@@ -81,7 +81,11 @@ kernel: | $(BUILD)
 		$(addprefix --undefined=,$(SHARED_EXPORTS)) target/thumbv7em-none-eabihf/release/libgraphite_ui_library.a -o $(LIBRARY_ELF); \
 	$(OBJCOPY) -O binary $(LIBRARY_ELF) $(LIBRARY_BIN); \
 	$(OBJCOPY) --only-keep-debug --strip-all $(addprefix --keep-symbol=,$(SHARED_EXPORTS)) $(LIBRARY_ELF) $(LIBRARY_SYMBOLS); \
-	apps_start=$$(((library_start + $$(stat -c %s $(LIBRARY_BIN)) + app_align - 1) & ~(app_align - 1))); \
+	epsilon_start=$$(((library_start + $$(stat -c %s $(LIBRARY_BIN)) + app_align - 1) & ~(app_align - 1))); \
+	$(LLD) -T tools/epsilon.ld --gc-sections --defsym=__epsilon_flash=$$epsilon_start \
+		-u librecalc_epsilon_table $(BUILD)/eadk.a -o $(BUILD)/epsilon.elf; \
+	$(OBJCOPY) -O binary $(BUILD)/epsilon.elf $(BUILD)/epsilon.bin; \
+	apps_start=$$(((epsilon_start + $$(stat -c %s $(BUILD)/epsilon.bin) + app_align - 1) & ~(app_align - 1))); \
 	: > $(APPS_BIN); \
 	for app in $(APPS); do \
 		truncate -s %$$app_align $(APPS_BIN); \
@@ -95,12 +99,15 @@ kernel: | $(BUILD)
 	apps_end=$$((apps_start + $$(stat -c %s $(APPS_BIN)))); \
 	cargo rustc --release --package librecalc-kernel -- \
 		-C link-arg=--defsym=__apps_start=$$apps_start -C link-arg=--defsym=__apps_end=$$apps_end \
-		-C link-arg=--defsym=__boot_app=$$apps_start; \
+		-C link-arg=--defsym=__boot_app=$$apps_start \
+		-C link-arg=--defsym=__epsilon_table=$$epsilon_start; \
 	cp target/thumbv7em-none-eabihf/release/librecalc-kernel $(BUILD)/librecalc-kernel.elf; \
 	$(OBJCOPY) -O binary $(BUILD)/librecalc-kernel.elf $(KERNEL_BIN); \
 	test "$$(stat -c %s $(KERNEL_BIN))" = "$$kernel_size" || { echo "Kernel size changed after relinking" >&2; exit 1; }; \
 	cp $(KERNEL_BIN) $(FIRMWARE_BIN); \
 	truncate -s $$((library_start - $(FLASH_START))) $(FIRMWARE_BIN); \
 	cat $(LIBRARY_BIN) >> $(FIRMWARE_BIN); \
+	truncate -s $$((epsilon_start - $(FLASH_START))) $(FIRMWARE_BIN); \
+	cat $(BUILD)/epsilon.bin >> $(FIRMWARE_BIN); \
 	truncate -s $$((apps_start - $(FLASH_START))) $(FIRMWARE_BIN); \
 	cat $(APPS_BIN) >> $(FIRMWARE_BIN)

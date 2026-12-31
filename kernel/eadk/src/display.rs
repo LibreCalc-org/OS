@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use core::ffi::{CStr, c_char};
-use embedded_graphics::{
-    image::GetPixel,
-    mono_font::{
-        MonoFont,
-        ascii::{FONT_7X14, FONT_9X18},
-    },
-    pixelcolor::BinaryColor,
-    prelude::{OriginDimensions, Point},
-};
 use n0120_hardware::Rect;
 
 const WIDTH: i32 = 320;
 const HEIGHT: i32 = 240;
-/// Epsilon's fonts are 7×14 and 10×18; the large one gets a column of space.
-const LARGE_WIDTH: i32 = 10;
+
+/// A cell of coverage per character, for printable ASCII and then Latin-1.
+struct Font {
+    width: i32,
+    height: i32,
+    coverage: &'static [u8],
+}
+
+include!(concat!(env!("OUT_DIR"), "/fonts.rs"));
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -70,7 +68,7 @@ impl EadkRect {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_display_push_rect(rect: EadkRect, pixels: *const u16) {
+pub extern "C" fn eadk_display_push_rect(rect: EadkRect, pixels: *const u16) {
     if !pixels.is_null() {
         let pixels = unsafe { core::slice::from_raw_parts(pixels, rect.pixels()) };
         if rect.on_screen() {
@@ -84,7 +82,7 @@ extern "C" fn eadk_display_push_rect(rect: EadkRect, pixels: *const u16) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_display_push_rect_uniform(rect: EadkRect, color: u16) {
+pub extern "C" fn eadk_display_push_rect_uniform(rect: EadkRect, color: u16) {
     let (left, top) = (i32::from(rect.x), i32::from(rect.y));
     let (right, bottom) = (
         (left + i32::from(rect.width)).min(WIDTH),
@@ -102,7 +100,7 @@ extern "C" fn eadk_display_push_rect_uniform(rect: EadkRect, color: u16) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_display_pull_rect(rect: EadkRect, pixels: *mut u16) {
+pub extern "C" fn eadk_display_pull_rect(rect: EadkRect, pixels: *mut u16) {
     if !pixels.is_null() {
         let pixels = unsafe { core::slice::from_raw_parts_mut(pixels, rect.pixels()) };
         if rect.on_screen() {
@@ -116,12 +114,12 @@ extern "C" fn eadk_display_pull_rect(rect: EadkRect, pixels: *mut u16) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_display_wait_for_vblank() -> bool {
+pub extern "C" fn eadk_display_wait_for_vblank() -> bool {
     librecalc_abi::display_wait_for_vblank().is_ok()
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn eadk_display_draw_string(
+pub extern "C" fn eadk_display_draw_string(
     text: *const c_char,
     point: EadkPoint,
     large: bool,
@@ -142,64 +140,51 @@ extern "C" fn eadk_display_draw_string(
 }
 
 pub fn draw_text(text: &[u8], x: i32, y: i32, large: bool, color: u16, background: u16) {
-    let (font, width) = if large {
-        (&FONT_9X18, LARGE_WIDTH)
-    } else {
-        (&FONT_7X14, 7)
-    };
-    let height = font.character_size.height as i32;
+    let font = if large { &LARGE } else { &SMALL };
     let (mut left, mut top) = (x, y);
     for chunk in text.utf8_chunks() {
         let invalid = (!chunk.invalid().is_empty()).then_some('?');
         for character in chunk.valid().chars().chain(invalid) {
             if character == '\n' {
-                (left, top) = (x, top + height);
+                (left, top) = (x, top + font.height);
                 continue;
             }
-            draw_glyph(
-                font,
-                character,
-                Point::new(left, top),
-                width,
-                color,
-                background,
-            );
-            left += width;
+            draw_glyph(font, character, left, top, color, background);
+            left += font.width;
         }
     }
 }
 
-fn draw_glyph(
-    font: &MonoFont,
-    character: char,
-    at: Point,
-    width: i32,
-    color: u16,
-    background: u16,
-) {
-    let size = font.character_size;
-    let (left, top) = (at.x.max(0), at.y.max(0));
-    let (right, bottom) = (
-        (at.x + width).min(WIDTH),
-        (at.y + size.height as i32).min(HEIGHT),
-    );
+fn mix(under: u16, over: u16, alpha: u32) -> u16 {
+    let channel = |shift: u32, mask: u32| {
+        let (under, over) = (
+            u32::from(under) >> shift & mask,
+            u32::from(over) >> shift & mask,
+        );
+        ((over * alpha + under * (255 - alpha) + 127) / 255) << shift
+    };
+    (channel(11, 31) | channel(5, 63) | channel(0, 31)) as u16
+}
+
+fn draw_glyph(font: &Font, character: char, x: i32, y: i32, color: u16, background: u16) {
+    let index = match character {
+        ' '..='~' => character as usize - ' ' as usize,
+        '\u{a0}'..='\u{ff}' => character as usize - 0xA0 + 95,
+        _ => '?' as usize - ' ' as usize,
+    };
+    let cell = (font.width * font.height) as usize;
+    let coverage = &font.coverage[index * cell..][..cell];
+    let (left, top) = (x.max(0), y.max(0));
+    let (right, bottom) = ((x + font.width).min(WIDTH), (y + font.height).min(HEIGHT));
     if left >= right || top >= bottom {
         return;
     }
-    let per_row = font.image.size().width / size.width;
-    let index = font.glyph_mapping.index(character) as u32;
-    let origin = Point::new(
-        (index % per_row * size.width) as i32,
-        (index / per_row * size.height) as i32,
-    );
-    let mut pixels = [background; (LARGE_WIDTH * 18) as usize];
+    let mut pixels = [background; 10 * 18];
     let mut count = 0;
-    for y in top..bottom {
-        for x in left..right {
-            let offset = Point::new(x - at.x, y - at.y);
-            let on = offset.x < size.width as i32
-                && font.image.pixel(origin + offset) == Some(BinaryColor::On);
-            pixels[count] = if on { color } else { background };
+    for row in top..bottom {
+        for column in left..right {
+            let alpha = coverage[((row - y) * font.width + column - x) as usize];
+            pixels[count] = mix(background, color, alpha.into());
             count += 1;
         }
     }

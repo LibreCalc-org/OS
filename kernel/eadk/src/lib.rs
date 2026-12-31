@@ -3,6 +3,7 @@
 #![allow(non_upper_case_globals)]
 
 mod display;
+mod epsilon;
 mod keyboard;
 
 use core::{
