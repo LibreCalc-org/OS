@@ -37,12 +37,25 @@ fn ends_in_unit(expr: &str) -> bool {
     let unit = last
         .unwrap_or("")
         .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
-    let power_of_ten = unit
-        .strip_prefix(['e', 'ᴇ'])
-        .is_some_and(|rest| rest.bytes().all(|byte| byte.is_ascii_digit()));
+    let before_digits = expr.trim_end_matches(|c: char| c.is_ascii_digit());
+    let power_of_ten = before_digits
+        .strip_suffix(['+', '-'])
+        .unwrap_or(before_digits)
+        .strip_suffix(['e', 'E', 'ᴇ'])
+        .is_some_and(|s| s.ends_with(|c: char| c.is_ascii_digit() || c == '.'));
     !power_of_ten
         && unit.contains(|c: char| c.is_ascii_alphabetic())
         && unit.ends_with(|c: char| c.is_ascii_alphanumeric())
+}
+
+#[test]
+fn toolbox_unit_separator() {
+    for expr in ["1E3", "1e-3", "1ᴇ-3", "1e+3", "-1E3", "5m-1e-3", "2.5E-4"] {
+        assert!(!ends_in_unit(expr), "{expr}");
+    }
+    for expr in ["1e-3m", "1eV", "mol.L-1", "m^-2", "1E3kg"] {
+        assert!(ends_in_unit(expr), "{expr}");
+    }
 }
 
 fn main() -> u32 {
